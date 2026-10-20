@@ -48,3 +48,8 @@
 - 描述：将 ClassRecord 公网站点和登录域名由 folink.site 迁移至 constfol.cn
 - 提出日期：2026-09-24
 - 备注：App 远程站点改为 `https://class.constfol.cn`，OIDC 登录域改为 `auth.constfol.cn`；同步后端公开地址与 Zitadel 发行方配置。待新站点 HTTPS、登录回调和 App 实机验证后人工验收。
+
+## REQ-009 开发中
+- 描述：将日常开发主仓库切换到禅道，GitHub 仅用于新版本发布。
+- 提出日期：2026-10-20
+- 备注：配置禅道 `origin` 与发布专用 `github`，加入发布推送检查及开发流程说明。远程上传、需求和 Bug 导入结果以及人工验收需分别核实，认证未完成时不得标记迁移完成。实施提交见后续记录。

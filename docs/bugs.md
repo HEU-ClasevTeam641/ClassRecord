@@ -3,6 +3,10 @@
 > 状态说明：未修复 / 已修复
 > 后续修复按编号引用，修复后更新状态并注明提交
 
+## BUG-020 已修复（实施提交见 REQ-009）
+- 位置：Git 远程配置、`.githooks/pre-push`
+- 描述：默认远程为 GitHub，日常同步会直接更新 GitHub，无法满足迁移后的发布策略。将日常推送目标设为禅道 `origin`，GitHub 改为 `github`，并配置本地发布检查，只允许同时推送 `main` 与指向同一提交的版本标签。其他工作副本需单独启用 hook；仓库上传仍依赖有效认证。
+
 ## BUG-001 已修复（6a1873d）
 - 位置：backend/app/main.py:141
 - 描述：SPA fallback 路径穿越漏洞，`frontend_dist / full_path` 未校验，可通过 `//etc/passwd` 或编码穿越读取服务器任意文件

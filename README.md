@@ -48,6 +48,8 @@ docker compose up -d --build
 
 ## 本地开发
 
+日常代码同步使用禅道仓库 `origin`；GitHub 仅在发布新版本时同步。工作副本初始化、需求流转和发布命令见 [开发与发布流程](docs/development-workflow.md)。
+
 后端依赖 Python 3.11+。前端开发服务器和后端分别启动：
 
 ```bash
