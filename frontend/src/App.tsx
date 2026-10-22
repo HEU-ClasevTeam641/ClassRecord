@@ -48,6 +48,8 @@ function Dashboard({ userName }: { userName: string | null }) {
   }, [refresh])
 
   const selectedStatus = recordings.find((recording) => recording.id === selectedId)?.status
+  const selectedPaused = recordings.find((recording) => recording.id === selectedId)?.is_paused
+  const selectedConnected = recordings.find((recording) => recording.id === selectedId)?.is_connected
 
   // 列表只取轻量元数据；完整转写与总结仅在用户打开详情时按需加载。
   // 处理中记录跨状态变化时重载一次详情，不随 updated_at 每 3 秒重复下载全文。
@@ -71,7 +73,7 @@ function Dashboard({ userName }: { userName: string | null }) {
     return () => {
       cancelled = true
     }
-  }, [selectedId, selectedStatus, detailRevision])
+  }, [selectedId, selectedStatus, selectedPaused, selectedConnected, detailRevision])
 
   const refreshAll = useCallback(() => {
     void refresh()

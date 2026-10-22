@@ -45,7 +45,7 @@ class Recording(Base):
     # class：普通课堂记录；homework：由多条课堂总结整理生成的待办作业记录
     record_type: Mapped[str] = mapped_column(String(16), default="class", index=True)
     is_live: Mapped[bool] = mapped_column(default=False)  # 是否为实时流式录制产生的记录
-    is_paused: Mapped[bool] = mapped_column(default=False)  # 实时录制是否处于暂停（暂停中不参与僵死清理）
+    is_paused: Mapped[bool] = mapped_column(default=False)
     # 转写完成后是否自动生成总结；关闭时停在「已转写」，可在详情页手动生成
     auto_summary: Mapped[bool] = mapped_column(default=True)
     language: Mapped[str] = mapped_column(String(8), default="zh")  # 识别语言：zh/en/ja/ko/yue
@@ -56,6 +56,12 @@ class Recording(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow
     )
+
+    @property
+    def is_connected(self) -> bool:
+        from app.live_state import active_recordings
+
+        return self.id in active_recordings
 
     user: Mapped["User"] = relationship(back_populates="recordings")
     qa_items: Mapped[list["QaRecord"]] = relationship(

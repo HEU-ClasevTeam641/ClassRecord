@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { api, LANGUAGES, type Recording } from '../api'
+import { api, LANGUAGES, type RecordingListItem } from '../api'
 import { usePresets } from '../hooks/usePresets'
 import type { Preset } from '../api'
 import { startRecordingKeepAlive, stopRecordingKeepAlive, updateRecordingNotification } from '../nativeRecording'
@@ -18,6 +18,7 @@ type DownMessage =
   | { type: 'segment_summary'; seq: number; text: string }
   | { type: 'error'; message: string }
   | { type: 'done' }
+  | { type: 'pong' }
 
 // 课堂语音以可懂度为主。32 kbps 单声道 Opus 约为 14.4 MB/小时，
 // 相比浏览器常见的 128 kbps 默认值可减少约 75% 的音频传输量。
@@ -113,7 +114,7 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
   const [segments, setSegments] = useState<{ seq: number; text: string }[]>([])
   const [error, setError] = useState('')
   // 刷新恢复：检测到暂停中的录制时显示横幅
-  const [resumable, setResumable] = useState<Recording | null>(null)
+  const [resumables, setResumables] = useState<RecordingListItem[]>([])
   const [resuming, setResuming] = useState(false)
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -121,6 +122,7 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
   const wsRef = useRef<WebSocket | null>(null)
   const timerRef = useRef<number | null>(null)
   const heartbeatRef = useRef<number | null>(null)
+  const lastServerMessageRef = useRef(0)
   const transferRateIdleRef = useRef<number | null>(null)
   const elapsedRef = useRef(0)
   const activeIdRef = useRef<number | null>(null)
@@ -137,29 +139,29 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
     window.sessionStorage.removeItem(`live-bytes-${id}`)
   }
 
-  // 挂载时检查是否有暂停中的录制（sessionStorage 跨刷新保留）
+  // 从服务端发现暂停会话，支持缓存丢失、跨设备及当前页面断线后的恢复。
   useEffect(() => {
-    const ids = Object.keys(window.sessionStorage)
-      .map((k) => /^live-recording-(\d+)$/.exec(k))
-      .filter((m): m is RegExpExecArray => m !== null)
-      .map((m) => Number(m[1]))
-    for (const id of ids) {
-      api
-        .getRecording(id)
-        .then((rec) => {
-          if (rec.status === 'recording' && rec.is_paused) {
-            setResumable(rec)
-          } else if (rec.status !== 'recording') {
-            clearSessionKeys(id)
-          }
-        })
-        .catch(() => {
-          // 记录已被删除等：清掉残留的 sessionStorage 键
-          clearSessionKeys(id)
-        })
+    if (isLive || connecting) return
+    let cancelled = false
+    const load = async () => {
+      try {
+        const list = await api.listRecordings()
+        const pausedRecordings = list.filter((rec) => rec.status === 'recording' && rec.is_paused && !rec.is_connected)
+        if (!cancelled) setResumables(pausedRecordings)
+      } catch {
+        // 网络失败保留恢复入口，下次轮询或网络恢复后重试。
+      }
+    }
+    void load()
+    const timer = window.setInterval(() => void load(), 5000)
+    window.addEventListener('online', load)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.removeEventListener('online', load)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [isLive, connecting])
 
   useEffect(() => {
     return () => {
@@ -245,11 +247,9 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
     return recorder
   }
 
-  const startLive = async (existing?: Recording) => {
+  const startLive = async (existing?: RecordingListItem) => {
     const resumeMode = Boolean(existing)
-    const resumingPaused = existing
-      ? window.sessionStorage.getItem(`live-paused-${existing.id}`) === '1'
-      : false
+    const resumingPaused = Boolean(existing?.is_paused)
     if (!resumeMode && !title.trim()) {
       setError('请填写课堂标题')
       return
@@ -264,8 +264,19 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
       setTransferredBytes(0)
     }
     try {
-      const recording = existing ?? (await api.createLiveRecording(title.trim(), language, autoSummary))
-      const recLanguage = existing ? existing.language : language
+      const recording = existing
+        ? await api.getRecording(existing.id)
+        : await api.createLiveRecording(title.trim(), language, autoSummary)
+      if (existing) {
+        if (recording.status !== 'recording' || recording.is_connected) {
+          throw new Error('该记录已结束或正在其他连接中录制，请刷新后重试')
+        }
+        setTranscript(recording.transcript_text ?? '')
+        transcriptTextRef.current = recording.transcript_text ?? ''
+        setSegments([])
+        setLanguage(recording.language)
+      }
+      const recLanguage = recording.language
       const recPreset = existing
         ? (window.sessionStorage.getItem(`live-preset-${recording.id}`) ?? 'default')
         : preset
@@ -305,13 +316,20 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
         }
         snippetRef.current = ''
         setIsLive(true)
+        setResumables([])
         setPausedState(false)
         setConnecting(false)
         setResuming(false)
         setElapsedSeconds(elapsedRef.current)
         startElapsedTimer(recording.id)
         // 心跳保活：每 30 秒发送空字符串 ping，防止切后台时 TCP 被系统回收导致断连
+        lastServerMessageRef.current = Date.now()
         heartbeatRef.current = window.setInterval(() => {
+          if (Date.now() - lastServerMessageRef.current > 150_000) {
+            setError('录制连接已中断，请在网络恢复后继续或结束录制')
+            ws.close()
+            return
+          }
           if (ws.readyState === WebSocket.OPEN) {
             ws.send('')
           }
@@ -366,6 +384,7 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
       }
 
       ws.onmessage = (event) => {
+        lastServerMessageRef.current = Date.now()
         const msg = JSON.parse(event.data) as DownMessage
         if (msg.type === 'transcript_full') {
           // 兼容旧服务端的全量消息。
@@ -410,6 +429,9 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
         setStopping(false)
         setIsLive(false)
         setPausedState(false)
+        setConnecting(false)
+        setResuming(false)
+        onFinished()
       }
 
       wsRef.current = ws
@@ -509,13 +531,12 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
     }
   }
 
-  const finishResumable = async () => {
-    if (!resumable) return
+  const finishResumable = async (resumable: RecordingListItem) => {
     setStopping(true)
     try {
       await api.finishRecording(resumable.id)
       clearSessionKeys(resumable.id)
-      setResumable(null)
+      setResumables((previous) => previous.filter((rec) => rec.id !== resumable.id))
       onFinished()
     } catch (err) {
       setError(err instanceof Error ? err.message : '结束录制失败')
@@ -528,21 +549,21 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
     <div className="card">
       <h2>实时课堂记录</h2>
 
-      {resumable && !isLive && (
-        <div className="resume-banner">
+      {!isLive && resumables.map((resumable) => (
+        <div className="resume-banner" key={resumable.id}>
           <span className="hint">
             「{resumable.title}」录制已暂停
           </span>
           <div className="resume-actions">
-            <button className="btn small primary" onClick={() => void startLive(resumable)} disabled={resuming || connecting}>
+            <button className="btn small primary" onClick={() => void startLive(resumable)} disabled={resuming || connecting || stopping}>
               {resuming ? '连接中...' : '继续录制'}
             </button>
-            <button className="btn small danger" onClick={finishResumable} disabled={stopping}>
+            <button className="btn small danger" onClick={() => void finishResumable(resumable)} disabled={stopping || connecting}>
               {stopping ? '正在结束...' : '结束录制'}
             </button>
           </div>
         </div>
-      )}
+      ))}
 
       <input
         className="input"

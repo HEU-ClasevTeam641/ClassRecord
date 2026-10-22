@@ -12,6 +12,7 @@ from starlette.responses import FileResponse
 
 from app.config import get_settings
 from app.database import Base, SessionLocal, engine
+from app.live_state import recover_stale_recordings
 from app.routers import app_update as app_update_router
 from app.routers import auth as auth_router
 from app.routers import recordings as recordings_router
@@ -67,27 +68,6 @@ def _ensure_sqlite_columns() -> None:
             conn.execute(
                 text("ALTER TABLE homework_extraction_jobs ADD COLUMN result_recording_id INTEGER")
             )
-
-
-def _fail_stale_recordings() -> None:
-    """把僵死的实时录制行标记为失败：App 被直接杀掉时 WebSocket 收尾不会执行，
-    status 会永远停在 recording，导致所有设备都显示「正在由其他设备录制」。
-    正常录制中的记录每 3 秒都会持久化转写并刷新 updated_at，不会命中 10 分钟阈值。
-    暂停中的记录（is_paused=1）没有新转写落库属正常现象，跳过清理，等待用户
-    恢复或手动结束。
-    """
-    from sqlalchemy import text
-
-    with engine.begin() as conn:
-        result = conn.execute(
-            text(
-                "UPDATE recordings SET status = 'FAILED', error_message = '录制会话异常中断' "
-                "WHERE status = 'RECORDING' AND (is_paused IS NULL OR is_paused = 0) "
-                "AND updated_at < datetime('now', '-600 seconds')"
-            )
-        )
-        if result.rowcount:
-            logging.getLogger(__name__).warning("已清理 %s 条僵死的录制状态记录", result.rowcount)
 
 
 _ensure_sqlite_columns()
@@ -311,7 +291,7 @@ def _backfill_homework_titles() -> None:
 
 
 _backfill_homework_titles()
-_fail_stale_recordings()
+recover_stale_recordings(startup=True)
 
 import asyncio
 
@@ -320,7 +300,7 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """每 5 分钟周期性清理僵死的录制状态行（App 异常退出时 WS 收尾不会执行）。"""
+    """定期恢复没有活跃连接的遗留录制行。"""
     task = asyncio.create_task(_stale_recording_sweeper())
     yield
     task.cancel()
@@ -330,7 +310,7 @@ async def _stale_recording_sweeper() -> None:
     while True:
         await asyncio.sleep(300)
         try:
-            _fail_stale_recordings()
+            recover_stale_recordings()
         except Exception:
             logging.getLogger(__name__).exception("周期清理僵死录制记录失败")
 

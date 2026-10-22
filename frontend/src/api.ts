@@ -23,6 +23,7 @@ export interface Recording {
   record_type: 'class' | 'homework'
   is_live: boolean
   is_paused: boolean
+  is_connected: boolean
   auto_summary: boolean
   language: string
   share_expires_at: string | null
@@ -37,6 +38,7 @@ export interface RecordingListItem {
   record_type: 'class' | 'homework'
   is_live: boolean
   is_paused: boolean
+  is_connected: boolean
   has_summary: boolean
   created_at: string
   updated_at: string

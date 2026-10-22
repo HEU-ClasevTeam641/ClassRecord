@@ -24,6 +24,11 @@ from app.auth import get_current_user, get_current_user_ws
 from app.config import get_settings
 from app.database import SessionLocal, get_db
 from app.live_pipeline import LiveSession, finalize_live_recording, generate_segment_summary
+from app.live_state import (
+    LIVE_RECEIVE_TIMEOUT_SECONDS,
+    active_recordings as _active_live_recordings,
+    finishing_recordings,
+)
 from app.models import HomeworkExtractionJob, QaRecord, Recording, RecordingStatus, SegmentSummary, User
 from app.pipeline import merge_recordings, process_recording, remove_recording_files, retry_summarize
 from app.schemas import (
@@ -44,10 +49,6 @@ from app.services.llm_service import answer_question, extract_homework
 router = APIRouter(prefix="/api/recordings", tags=["recordings"])
 settings = get_settings()
 logger = logging.getLogger(__name__)
-
-# 活跃实时录制会话注册表（进程内）：同一记录只允许一个 WS 连接，
-# 防止双连接并发打开同一音频文件互相截断/交叉转写
-_active_live_recordings: set[int] = set()
 
 ALLOWED_EXTENSIONS = {".webm", ".wav", ".mp3", ".m4a", ".ogg", ".mp4"}
 
@@ -79,6 +80,7 @@ async def list_compact_recordings(user: User = Depends(get_current_user), db: Se
             record_type=recording.record_type,
             is_live=recording.is_live,
             is_paused=recording.is_paused,
+            is_connected=recording.is_connected,
             has_summary=bool(recording.summary_text and recording.summary_text.strip()),
             created_at=recording.created_at,
             updated_at=recording.updated_at,
@@ -284,12 +286,26 @@ async def finish_recording(
         raise HTTPException(status_code=404, detail="记录不存在")
     if recording.status != RecordingStatus.RECORDING:
         raise HTTPException(status_code=400, detail="该记录不在录制中")
+    if recording_id in _active_live_recordings or recording_id in finishing_recordings:
+        raise HTTPException(status_code=409, detail="录制连接仍在使用中，请在录制设备结束或等待断线释放后重试")
+    finishing_recordings.add(recording_id)
     recording.is_paused = False
-    db.add(recording)
-    db.commit()
-    db.refresh(recording)
-    background_tasks.add_task(finalize_live_recording, recording.id)
+    try:
+        db.add(recording)
+        db.commit()
+        db.refresh(recording)
+    except Exception:
+        finishing_recordings.discard(recording_id)
+        raise
+    background_tasks.add_task(_finish_disconnected_recording, recording.id)
     return recording
+
+
+async def _finish_disconnected_recording(recording_id: int) -> None:
+    try:
+        await finalize_live_recording(recording_id)
+    finally:
+        finishing_recordings.discard(recording_id)
 
 
 @router.post("/{recording_id}/share", response_model=ShareLinkOut)
@@ -479,15 +495,23 @@ async def stream_recording(websocket: WebSocket, recording_id: int):
         if recording is None or recording.user_id != user.id:
             await websocket.close(code=4404, reason="记录不存在")
             return
+        if recording.status != RecordingStatus.RECORDING:
+            await websocket.close(code=4400, reason="该记录已结束录制")
+            return
         # 同一记录只允许一个录制连接（双开会导致音频互相截断、转写交叉）
-        if recording_id in _active_live_recordings:
+        if recording_id in _active_live_recordings or recording_id in finishing_recordings:
             await websocket.close(code=4409, reason="该记录已在另一连接中录制")
             return
         _active_live_recordings.add(recording_id)
+        recording.is_paused = False
+        db.commit()
         # 重连恢复（页面刷新后续录）：预先取分段小结的最大 seq，供新会话顺延编号
         nonlocal_max_seq = (
             db.query(func.max(SegmentSummary.seq)).filter(SegmentSummary.recording_id == recording.id).scalar()
         )
+    except Exception:
+        _active_live_recordings.discard(recording_id)
+        raise
     finally:
         db.close()
 
@@ -499,16 +523,20 @@ async def stream_recording(websocket: WebSocket, recording_id: int):
     # session_tag 每个连接都唯一：首连接也用独立文件名，避免重连时（转写文本
     # 尚未生成）以 "wb" 截断已接收的音频。首连接 transcript_text 为空，播种无副作用。
     session_tag = f"-s{recording_id}-{uuid.uuid4().hex[:8]}"
-    session = LiveSession(
-        recording_id,
-        audio_path,
-        preset=preset,
-        language=language,
-        initial_text=recording.transcript_text or "",
-        segment_seq_start=(nonlocal_max_seq + 1) if nonlocal_max_seq is not None else 0,
-        # 每次连接使用独立 raw 文件与音频分片基名，互不干扰
-        session_tag=session_tag,
-    )
+    try:
+        session = LiveSession(
+            recording_id,
+            audio_path,
+            preset=preset,
+            language=language,
+            initial_text=recording.transcript_text or "",
+            segment_seq_start=(nonlocal_max_seq + 1) if nonlocal_max_seq is not None else 0,
+            # 每次连接使用独立 raw 文件与音频分片基名，互不干扰
+            session_tag=session_tag,
+        )
+    except Exception:
+        _active_live_recordings.discard(recording_id)
+        raise
     transcribe_task: asyncio.Task | None = None
     explicit_stop = False
     paused = False
@@ -546,10 +574,10 @@ async def stream_recording(websocket: WebSocket, recording_id: int):
         transcribe_task = asyncio.create_task(run_transcribe_loop())
         while True:
             try:
-                # 60 秒超时容错：客户端心跳间隔 30 秒，超时不意味着断连，继续等待
-                message = await asyncio.wait_for(websocket.receive(), timeout=60.0)
+                message = await asyncio.wait_for(websocket.receive(), timeout=LIVE_RECEIVE_TIMEOUT_SECONDS)
             except asyncio.TimeoutError:
-                continue  # 客户端可能切后台暂时无数据，保持连接不断开
+                logger.info("实时录制 %s 心跳超时，释放连接", recording_id)
+                break
             if message["type"] == "websocket.disconnect":
                 break
             if "bytes" in message and message["bytes"] is not None:
@@ -595,42 +623,46 @@ async def stream_recording(websocket: WebSocket, recording_id: int):
                             )
                         except Exception:
                             logger.exception("实时转写录音 %s 推送分段小结失败", recording_id)
-            # 忽略客户端心跳空字符串
+            elif message.get("text") == "":
+                await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
         pass
     finally:
-        _active_live_recordings.discard(recording_id)
-        if transcribe_task is not None:
-            transcribe_task.cancel()
-            # 必须等转写任务真正退出：cancel 不能中断已进入 to_thread 的解码线程，
-            # 不等待的话它会与下面的收尾转写并发写同一 raw 文件导致 PCM 损坏
+        try:
+            if transcribe_task is not None:
+                transcribe_task.cancel()
+                # 必须等转写任务真正退出：cancel 不能中断已进入 to_thread 的解码线程，
+                # 不等待的话它会与下面的收尾转写并发写同一 raw 文件导致 PCM 损坏
+                try:
+                    await transcribe_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+            # 结束前再跑一次转写，确保收尾的音频片段也被识别（需在文件关闭前执行）
             try:
-                await transcribe_task
-            except (asyncio.CancelledError, Exception):
-                pass
-        # 结束前再跑一次转写，确保收尾的音频片段也被识别（需在文件关闭前执行）
-        try:
-            delta = await session.transcribe_increment()
-            if delta:
-                _persist_transcript(recording_id, session.transcript_text)
-        except Exception:
-            logger.exception("实时转写录音 %s 收尾转写失败", recording_id)
-        session.close_file()
-        # 会话级 raw PCM 与临时窗口文件在收尾转写后不再需要，及时清理防磁盘增长
-        session.delete_raw_files()
+                delta = await session.transcribe_increment()
+                if delta:
+                    _persist_transcript(recording_id, session.transcript_text)
+            except Exception:
+                logger.exception("实时转写录音 %s 收尾转写失败", recording_id)
+            session.close_file()
+            # 会话级 raw PCM 与临时窗口文件在收尾转写后不再需要，及时清理防磁盘增长
+            session.delete_raw_files()
 
-        try:
-            await websocket.send_json({"type": "done"})
-        except Exception:
-            pass
-        # 暂停状态下断开（如页面刷新）：保留 RECORDING 状态等待用户恢复或结束，
-        # 不做收尾总结；显式 stop 才正常收尾。
-        if explicit_stop or not paused:
-            await finalize_live_recording(recording_id)
-        try:
-            await websocket.close()
-        except Exception:
-            pass
+            # 暂停断线保留内容供其他设备恢复；占用保持到落库/收尾完成，防止重连覆盖。
+            if explicit_stop or not paused:
+                await finalize_live_recording(recording_id)
+                try:
+                    await websocket.send_json({"type": "done"})
+                except Exception:
+                    pass
+            else:
+                _set_paused(recording_id, True)
+            try:
+                await websocket.close()
+            except Exception:
+                pass
+        finally:
+            _active_live_recordings.discard(recording_id)
 
 
 def _set_paused(recording_id: int, value: bool) -> None:
@@ -651,6 +683,7 @@ def _persist_transcript(recording_id: int, transcript_text: str) -> None:
         recording = db.get(Recording, recording_id)
         if recording is not None:
             recording.transcript_text = transcript_text
+            recording.updated_at = datetime.datetime.utcnow()
             db.add(recording)
             db.commit()
     finally:

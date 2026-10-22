@@ -47,6 +47,8 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
   // 手动生成总结
   const [summarizing, setSummarizing] = useState(false)
   const [summarizeError, setSummarizeError] = useState<string | null>(null)
+  const [finishing, setFinishing] = useState(false)
+  const [finishError, setFinishError] = useState<string | null>(null)
   const [homeworkTasks, setHomeworkTasks] = useState<HomeworkTask[]>([])
   const [homeworkTaskError, setHomeworkTaskError] = useState<string | null>(null)
   const [updatingHomeworkTaskIds, setUpdatingHomeworkTaskIds] = useState<number[]>([])
@@ -66,6 +68,7 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
     setQaHistory([])
     setSegments([])
     setRetryError(null)
+    setFinishError(null)
     setCopied(null)
     setEditingTitle(false)
     setTitleError(null)
@@ -189,6 +192,19 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
       setRetryError(err instanceof Error ? err.message : '重试失败')
     } finally {
       setRetrying(false)
+    }
+  }
+
+  const handleFinish = async () => {
+    setFinishing(true)
+    setFinishError(null)
+    try {
+      await api.finishRecording(recording.id)
+      onChanged?.()
+    } catch (err) {
+      setFinishError(err instanceof Error ? err.message : '结束录制失败')
+    } finally {
+      setFinishing(false)
     }
   }
 
@@ -441,14 +457,22 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
         <div className="recording-status">
           <span className="recording-dot" />
           <span className="hint">
-            {window.sessionStorage.getItem(`live-paused-${recording.id}`)
-              ? '录制已暂停'
+            {recording.is_paused
+              ? recording.is_connected ? '录制已暂停' : '录制已暂停，连接已断开；可前往实时录制继续，或在此结束录制'
+              : !recording.is_connected
+                ? '录制连接已断开，可结束录制以保存已有内容'
               : window.sessionStorage.getItem(`live-recording-${recording.id}`)
                 ? '正在实时录制与转写...'
                 : '正在由其他设备实时录制与转写...'}
           </span>
+          {!recording.is_connected && (
+            <button className="btn small danger" onClick={() => void handleFinish()} disabled={finishing}>
+              {finishing ? '正在结束...' : '结束录制'}
+            </button>
+          )}
         </div>
       )}
+      {finishError && <p className="error">{finishError}</p>}
       {(recording.status === 'uploaded' || recording.status === 'transcribing') && (
         <p className="hint">正在转写语音，请稍候...</p>
       )}
