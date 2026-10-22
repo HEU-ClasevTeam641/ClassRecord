@@ -3,7 +3,7 @@
 > 状态说明：未修复 / 已修复
 > 后续修复按编号引用，修复后更新状态并注明提交
 
-## BUG-022 已修复（待人工验收）
+## BUG-022 已修复（8481b9c，待人工验收）
 - 位置：backend/app/live_state.py、backend/app/main.py、backend/app/routers/recordings.py、frontend/src/pages/LiveRecorder.tsx、frontend/src/pages/RecordingDetail.tsx、frontend/src/App.tsx
 - 描述：暂停期间网络中断后，记录仍为 `RECORDING/is_paused=1`，旧清理逻辑永久跳过；服务端接收超时后也无限等待。前端仅凭本机 sessionStorage 显示恢复入口与暂停文案，缓存丢失或换设备时误显示“其他设备录制中”，无法继续或结束。
 - 修复：区分服务端暂停状态与活跃连接，空心跳返回 pong，连续 120 秒无任何入站消息后收尾并释放连接；暂停断线保留音频、转写及可恢复状态。实时录制页定期从轻量列表发现全部可恢复会话，仅在继续时获取正文，详情页提供结束断线录制入口；列表暂停/连接状态变化会同步刷新详情。重启将遗留无连接的录制恢复为暂停，周期恢复不误伤活跃静音或暂停连接。REST 结束与 WS 重连互斥，结束/初始化异常均释放占用，已结束记录拒绝重新连接。
