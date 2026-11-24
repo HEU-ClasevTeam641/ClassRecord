@@ -3,6 +3,11 @@
 > 状态说明：未修复 / 已修复
 > 后续修复按编号引用，修复后更新状态并注明提交
 
+## BUG-023 已修复（5b9749f，待人工验收）
+- 描述：手机连接蓝牙耳机后，实时录制可能使用耳机麦克风，教室声音过弱，页面没有切换输入的入口。
+- 修复：对应 REQ-011。允许选择录音输入，原生采集检查实际路由，切换时通过暂停和恢复控制帧生成独立音频分片。输入不可用时提示，避免静默回退。
+- 禅道条目：尚未导入，暂以仓库 BUG-023 跟踪。
+
 ## BUG-022 已修复（8481b9c，待人工验收）
 - 位置：backend/app/live_state.py、backend/app/main.py、backend/app/routers/recordings.py、frontend/src/pages/LiveRecorder.tsx、frontend/src/pages/RecordingDetail.tsx、frontend/src/App.tsx
 - 描述：暂停期间网络中断后，记录仍为 `RECORDING/is_paused=1`，旧清理逻辑永久跳过；服务端接收超时后也无限等待。前端仅凭本机 sessionStorage 显示恢复入口与暂停文案，缓存丢失或换设备时误显示“其他设备录制中”，无法继续或结束。
