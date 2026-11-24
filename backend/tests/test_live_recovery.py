@@ -95,6 +95,24 @@ class LiveRecoveryTests(unittest.TestCase):
         self.assertNotIn("transcript_text", item)
         self.assertEqual(self.read(rec_id).transcript_text, "已有转写。")
 
+    def test_native_pcm_switch_keeps_every_sample_once(self):
+        path = Path(self.temp.name) / "lesson.webm"
+        session = live_pipeline.LiveSession(1, path)
+        self.addCleanup(session.close_file)
+        header = live_pipeline.LIVE_PCM_WAV_HEADER
+        first = b"\x01\x00" * 2003
+        tail = b"\x02\x00" * 701
+        second = b"\x03\x00" * 3147
+        session.write_chunk(header + first)
+        session._ingest_new_audio()
+        session.write_chunk(tail)
+        session.pause()
+        session.resume()
+        session.write_chunk(header + second)
+        session._ingest_new_audio()
+        session._ingest_new_audio()
+        self.assertEqual(path.with_suffix(".raw").read_bytes(), first + tail + second)
+
     def test_paused_half_open_connection_times_out_and_releases_lock(self):
         rec_id = self.create_recording()
         with patch.object(routes, "LIVE_RECEIVE_TIMEOUT_SECONDS", 0.05):

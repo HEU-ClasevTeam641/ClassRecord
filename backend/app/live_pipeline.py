@@ -13,6 +13,7 @@
 
 import asyncio
 import logging
+import struct
 import time
 import wave
 from pathlib import Path
@@ -30,6 +31,11 @@ settings = get_settings()
 
 SAMPLE_RATE = 16000
 BYTES_PER_SAMPLE = 2  # s16le mono
+LIVE_PCM_WAV_HEADER = struct.pack(
+    "<4sI4s4sIHHIIHH4sI",
+    b"RIFF", 0xFFFFFFFF, b"WAVE", b"fmt ", 16, 1, 1, SAMPLE_RATE,
+    SAMPLE_RATE * BYTES_PER_SAMPLE, BYTES_PER_SAMPLE, 16, b"data", 0xFFFFFFFF,
+)
 
 
 def _common_prefix_len(a: str, b: str) -> int:
@@ -113,6 +119,7 @@ class LiveSession:
         # 每个分片的解码进度：已完整解码的分片记录在集合里，末尾分片按时间增量解码
         self._fully_decoded_parts: set[int] = set()
         self._part_decoded_time: dict[int, float] = {}
+        self._pcm_part_offsets: dict[int, int] = {}
         self.last_segment_text_len = len(initial_text)
         self.last_segment_time = time.monotonic()
         self.segment_seq = segment_seq_start
@@ -172,6 +179,21 @@ class LiveSession:
             if i in self._fully_decoded_parts or part.stat().st_size == 0:
                 continue
             is_last = i == len(self._part_paths) - 1
+            with part.open("rb") as source:
+                offset = self._pcm_part_offsets.get(i)
+                if offset is None and source.read(len(LIVE_PCM_WAV_HEADER)) == LIVE_PCM_WAV_HEADER:
+                    offset = len(LIVE_PCM_WAV_HEADER)
+                if offset is not None:
+                    source.seek(offset)
+                    pcm = source.read()
+                    complete_bytes = len(pcm) - len(pcm) % BYTES_PER_SAMPLE
+                    self._raw.write(pcm[:complete_bytes])
+                    self._raw.flush()
+                    self.pcm_seconds += complete_bytes / (SAMPLE_RATE * BYTES_PER_SAMPLE)
+                    self._pcm_part_offsets[i] = offset + complete_bytes
+                    if not is_last:
+                        self._fully_decoded_parts.add(i)
+                    continue
             container = av.open(str(part))
             try:
                 audio_stream = container.streams.audio[0]

@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NotificationPermissionPlugin.class);
         // 应用内更新插件
         registerPlugin(AutoUpdatePlugin.class);
+        registerPlugin(MicrophoneCapturePlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
