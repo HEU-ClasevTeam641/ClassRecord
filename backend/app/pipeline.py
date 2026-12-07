@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import SessionLocal
-from app.models import Recording, RecordingStatus, SegmentSummary
+from app.models import HomeworkTask, Recording, RecordingStatus, SegmentSummary
 from app.services.llm_config import resolve_llm_config
-from app.services.llm_service import summarize_transcript
+from app.services.llm_service import extract_recording_homework, summarize_transcript
 from app.services.whisper_service import transcribe_audio
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,55 @@ def _update_status(db: Session, recording: Recording, status: RecordingStatus, *
         setattr(recording, key, value)
     db.add(recording)
     db.commit()
+
+
+async def extract_homework_for_recording(recording_id: int) -> list:
+    """提取单节课的作业重点并覆盖保存到 homework_tasks，供详情页标注展示。
+
+    仅用于普通课堂记录；总结完成（总结成功且状态置为 completed）后调用。
+    LLM 未配置或解析失败时抛出异常，由调用方决定降级策略。
+    """
+    db = SessionLocal()
+    try:
+        recording = db.get(Recording, recording_id)
+        if recording is None or not recording.transcript_text:
+            return []
+        if recording.record_type == "homework":
+            raise ValueError("待办作业汇总记录无需重复提取")
+        tasks = await extract_recording_homework(
+            recording.title,
+            recording.transcript_text,
+            recording.summary_text or "",
+            config=resolve_llm_config(db, recording.user_id),
+        )
+        db.query(HomeworkTask).filter(HomeworkTask.recording_id == recording_id).delete()
+        for sort_order, task in enumerate(tasks):
+            db.add(
+                HomeworkTask(
+                    recording_id=recording_id,
+                    content=task.content,
+                    deadline=task.deadline,
+                    details=task.details,
+                    quote=task.quote,
+                    # 单节课提取没有跨课程来源
+                    source_recording_ids_json="[]",
+                    sort_order=sort_order,
+                )
+            )
+        db.commit()
+        return tasks
+    finally:
+        db.close()
+
+
+async def _auto_extract_homework(recording_id: int) -> None:
+    """总结完成后自动提取作业重点；失败仅记录日志，不影响总结结果。"""
+    try:
+        tasks = await extract_homework_for_recording(recording_id)
+        if tasks:
+            logger.info("已提取课堂 %s 的 %d 条作业重点", recording_id, len(tasks))
+    except Exception:  # noqa: BLE001 - 自动提取失败不影响总结结果
+        logger.exception("自动提取课堂 %s 作业重点失败", recording_id)
 
 
 async def process_recording(
@@ -68,6 +117,8 @@ async def process_recording(
                 config=resolve_llm_config(db, recording.user_id),
             )
             _update_status(db, recording, RecordingStatus.COMPLETED, summary_text=summary)
+            # 总结完成后再提取作业重点：状态已置 completed，前端可先看到总结
+            await _auto_extract_homework(recording.id)
         except Exception as exc:  # noqa: BLE001 - 记录任意处理失败原因供前端展示
             logger.exception("处理录音 %s 失败", recording_id)
             _update_status(db, recording, RecordingStatus.FAILED, error_message=str(exc))
@@ -96,6 +147,7 @@ async def retry_summarize(recording_id: int) -> None:
                 config=resolve_llm_config(db, recording.user_id),
             )
             _update_status(db, recording, RecordingStatus.COMPLETED, summary_text=summary)
+            await _auto_extract_homework(recording.id)
         except Exception as exc:  # noqa: BLE001
             logger.exception("重试总结录音 %s 失败", recording_id)
             _update_status(db, recording, RecordingStatus.FAILED, error_message=str(exc))
@@ -168,6 +220,7 @@ async def merge_recordings(main_id: int, source_ids: list[int]) -> None:
                 config=resolve_llm_config(db, main.user_id),
             )
             _update_status(db, main, RecordingStatus.COMPLETED, summary_text=summary)
+            await _auto_extract_homework(main.id)
         except Exception as exc:  # noqa: BLE001
             logger.exception("合并录音 %s 重新总结失败", main_id)
             _update_status(db, main, RecordingStatus.FAILED, error_message=str(exc))

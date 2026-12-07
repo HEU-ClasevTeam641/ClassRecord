@@ -21,6 +21,13 @@ function splitTranscript(text: string) {
     .filter(Boolean)
 }
 
+// 作业原文定位匹配前做归一化：忽略空白与中英文标点差异，兼容识别误差
+function normalizeForMatch(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/[\s，。！？!?；;：:、“”‘’"'"‘’,.。()（）\-—…·《》<>]/g, '')
+}
+
 export default function RecordingDetail({ recording, onRetried, onChanged, onSelectRecording }: Props) {
   const [tab, setTab] = useState<Tab>('summary')
   const [retrying, setRetrying] = useState(false)
@@ -57,8 +64,9 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
   const [homeworkTasks, setHomeworkTasks] = useState<HomeworkTask[]>([])
   const [homeworkTaskError, setHomeworkTaskError] = useState<string | null>(null)
   const [updatingHomeworkTaskIds, setUpdatingHomeworkTaskIds] = useState<number[]>([])
+  const [extractingHomework, setExtractingHomework] = useState(false)
   const transcriptRef = useRef<HTMLDivElement | null>(null)
-  const homeworkRecordingId = recording?.record_type === 'homework' ? recording.id : null
+  const tasksRecordingId = recording?.summary_text ? recording.id : null
 
   useEffect(() => {
     if (recording?.summary_text) {
@@ -87,22 +95,40 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
   }, [recording?.id])
 
   useEffect(() => {
-    if (homeworkRecordingId === null) return
+    if (tasksRecordingId === null) return
     let cancelled = false
-    api
-      .listHomeworkTasks(homeworkRecordingId)
-      .then((tasks) => {
-        if (!cancelled) setHomeworkTasks(tasks)
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setHomeworkTaskError(err instanceof Error ? err.message : '加载待办列表失败')
-        }
-      })
+    let timer: number | undefined
+    let polls = 0
+    const isHomeworkType = recording?.record_type === 'homework'
+    const load = () => {
+      api
+        .listHomeworkTasks(tasksRecordingId)
+        .then((tasks) => {
+          if (cancelled) return
+          setHomeworkTasks(tasks)
+          // 单节课总结完成后由后端自动提取作业重点，列表为空时短暂轮询等待结果
+          if (
+            tasks.length === 0 &&
+            !isHomeworkType &&
+            recording?.status === 'completed' &&
+            polls < 12
+          ) {
+            polls += 1
+            timer = window.setTimeout(load, 5000)
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setHomeworkTaskError(err instanceof Error ? err.message : '加载待办列表失败')
+          }
+        })
+    }
+    load()
     return () => {
       cancelled = true
+      if (timer) window.clearTimeout(timer)
     }
-  }, [homeworkRecordingId])
+  }, [tasksRecordingId, recording?.status, recording?.record_type])
 
   // 仅随分享过期时间变化：恢复"分享中"状态（撤销按钮）或反映撤销结果，
   // 不重置面板开合与链接文本（否则刚生成的链接会被刷新冲掉）
@@ -153,6 +179,28 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
   const hasTranscript = Boolean(recording.transcript_text)
   const hasSegments = segments.length > 0
   const isHomework = recording.record_type === 'homework'
+
+  // 转写原文高亮：任务携带的转写原文片段（quote）归一化后与段落互相包含即命中
+  const normalizedQuotes = homeworkTasks
+    .map((task) => task.quote)
+    .filter((quote): quote is string => Boolean(quote && quote.trim()))
+    .map(normalizeForMatch)
+    .filter((quote) => quote.length >= 6)
+  const isHomeworkParagraph = (paragraph: string) => {
+    const normalized = normalizeForMatch(paragraph)
+    if (normalized.length < 6 || normalizedQuotes.length === 0) return false
+    return normalizedQuotes.some((quote) => normalized.includes(quote) || quote.includes(normalized))
+  }
+
+  const jumpToTranscriptHighlight = () => {
+    setTab('transcript')
+    // 等待 tab 切换渲染完成后再滚动到高亮段落
+    window.setTimeout(() => {
+      document
+        .querySelector('.transcript-hw-highlight')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 150)
+  }
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -338,6 +386,20 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
       setHomeworkTaskError(err instanceof Error ? err.message : '更新待办状态失败')
     } finally {
       setUpdatingHomeworkTaskIds((ids) => ids.filter((id) => id !== task.id))
+    }
+  }
+
+  const handleExtractHomework = async () => {
+    if (!recording || extractingHomework) return
+    setExtractingHomework(true)
+    setHomeworkTaskError(null)
+    try {
+      const tasks = await api.extractRecordingHomework(recording.id)
+      setHomeworkTasks(tasks)
+    } catch (err) {
+      setHomeworkTaskError(err instanceof Error ? err.message : '提取作业重点失败')
+    } finally {
+      setExtractingHomework(false)
     }
   }
 
@@ -598,7 +660,7 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
 
       {tab === 'summary' && hasSummary && (
         <div className="tab-with-action">
-          {isHomework && homeworkTaskError && <p className="error">{homeworkTaskError}</p>}
+          {homeworkTaskError && <p className="error">{homeworkTaskError}</p>}
           {isHomework && homeworkTasks.length > 0 ? (
             <div className="homework-task-list summary-body">
               {homeworkTasks.map((task) => (
@@ -644,6 +706,63 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
             </div>
           ) : (
             <div className="markdown-body summary-body">
+              {!isHomework && homeworkTasks.length > 0 && (
+                <div className="homework-highlight-card">
+                  <div className="homework-highlight-head">
+                    <span className="homework-highlight-title">📌 作业重点</span>
+                    <button
+                      className="btn small"
+                      onClick={handleExtractHomework}
+                      disabled={extractingHomework}
+                    >
+                      {extractingHomework ? '提取中...' : '🔄 重新提取'}
+                    </button>
+                  </div>
+                  {homeworkTasks.map((task) => (
+                    <div
+                      className={`homework-highlight-item ${task.completed ? 'completed' : ''}`}
+                      key={task.id}
+                    >
+                      <label className="homework-task-check">
+                        <input
+                          type="checkbox"
+                          checked={task.completed}
+                          disabled={updatingHomeworkTaskIds.includes(task.id)}
+                          onChange={() => handleHomeworkTaskToggle(task)}
+                        />
+                        <span>{task.content}</span>
+                      </label>
+                      <div className="homework-task-meta">
+                        <span className={task.deadline ? 'homework-deadline-badge' : ''}>
+                          ⏰ 截止：{task.deadline || '未注明'}
+                        </span>
+                        {task.details && <span>要求：{task.details}</span>}
+                        {task.quote && (
+                          <button
+                            type="button"
+                            className="homework-source-link"
+                            onClick={jumpToTranscriptHighlight}
+                          >
+                            🔎 定位原文
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!isHomework && homeworkTasks.length === 0 && recording.status === 'completed' && (
+                <div className="homework-extract-row">
+                  <span className="hint">自动标注老师布置的作业、任务及提交时间</span>
+                  <button
+                    className="btn small"
+                    onClick={handleExtractHomework}
+                    disabled={extractingHomework}
+                  >
+                    {extractingHomework ? '提取中...' : '📌 提取作业重点'}
+                  </button>
+                </div>
+              )}
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{recording.summary_text}</ReactMarkdown>
             </div>
           )}
@@ -686,7 +805,12 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
           </div>
           <div className="text-block" ref={transcriptRef}>
             {splitTranscript(recording.transcript_text ?? '').map((paragraph, index) => (
-              <p key={`${index}-${paragraph.slice(0, 12)}`}>{paragraph}</p>
+              <p
+                key={`${index}-${paragraph.slice(0, 12)}`}
+                className={isHomeworkParagraph(paragraph) ? 'transcript-hw-highlight' : undefined}
+              >
+                {paragraph}
+              </p>
             ))}
           </div>
         </div>
