@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.models import User
+from app.services import redis_service
 
 settings = get_settings()
 
@@ -21,18 +22,24 @@ USER_ID_SESSION_KEY = "user_id"
 
 
 class OIDCDiscovery:
-    """缓存 Zitadel 的 OIDC discovery 文档。"""
+    """缓存 Zitadel 的 OIDC discovery 文档；配置 DCS Redis 后跨进程共享。"""
 
     _document: dict | None = None
 
     @classmethod
     async def get(cls) -> dict:
+        issuer = settings.zitadel_issuer.rstrip("/")
+        cache_key = f"oidc:discovery:{issuer}"
+        cached = await redis_service.cache_get_json(cache_key)
+        if isinstance(cached, dict):
+            cls._document = cached
+            return cached
         if cls._document is None:
-            issuer = settings.zitadel_issuer.rstrip("/")
             async with httpx.AsyncClient(timeout=10) as client:
                 resp = await client.get(f"{issuer}/.well-known/openid-configuration")
                 resp.raise_for_status()
                 cls._document = resp.json()
+        await redis_service.cache_set_json(cache_key, cls._document, settings.oidc_cache_ttl_seconds)
         return cls._document
 
 

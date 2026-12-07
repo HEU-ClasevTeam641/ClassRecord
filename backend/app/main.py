@@ -15,8 +15,10 @@ from app.database import Base, SessionLocal, engine
 from app.live_state import recover_stale_recordings
 from app.routers import app_update as app_update_router
 from app.routers import auth as auth_router
+from app.routers import health as health_router
 from app.routers import recordings as recordings_router
 from app.routers import share as share_router
+from app.services import redis_service
 
 settings = get_settings()
 
@@ -304,6 +306,7 @@ async def lifespan(_: FastAPI):
     task = asyncio.create_task(_stale_recording_sweeper())
     yield
     task.cancel()
+    await redis_service.close()
 
 
 async def _stale_recording_sweeper() -> None:
@@ -340,6 +343,7 @@ app.include_router(auth_router.router)
 app.include_router(recordings_router.router)
 app.include_router(share_router.router)
 app.include_router(app_update_router.router)
+app.include_router(health_router.router)
 
 # App 安装包托管：backend/data/apk/ 下的 APK 通过 /downloads/apk/{filename} 下载
 apk_dir = Path(settings.apk_dir)

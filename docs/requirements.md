@@ -67,3 +67,7 @@
 - 实现：网页及旧版 App 使用浏览器提供的设备列表。更新后的 App 支持显式选择原生设备并检查实际路由，原生路径以 16 kHz 单声道 PCM 发送，约 115 MB/小时。选用“系统默认”时仍使用现有 WebView 压缩推流。禅道条目尚未导入。
 - 12 项后端回归通过，覆盖切换前后的 PCM 样本完整性。前端构建通过，lint 保留已有警告。浏览器模拟双输入通过切换、失败后暂停及恢复录制验证。Docker 复用现有运行依赖并部署应用层，公网首页返回 HTTP 200，本地构建、本机服务及公网 JavaScript 哈希一致。
 - Android 调试 APK 已打包并通过签名校验。iOS 待 Xcode 编译，两端均待蓝牙真机验收。
+## REQ-012 开发中
+- 描述：数据库与缓存华为云化，关联华为云 RDS 与 DCS Redis。
+- 提出日期：2026-12-07
+- 备注：`DATABASE_URL` 支持华为云 RDS（PostgreSQL/MySQL）并增加连接池探活；`REDIS_URL` 接入 DCS Redis，用于跨进程缓存 OIDC discovery 文档；新增 `/health` 探活 RDS 与 Redis。提供 SQLite → RDS 数据迁移脚本，SQLite 保留为本地开发默认。待配置真实 RDS/DCS 实例、完成数据迁移并在华为云环境验收后改为已完成。

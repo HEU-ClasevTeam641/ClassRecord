@@ -23,12 +23,27 @@ class Settings(BaseSettings):
     zitadel_issuer: str = ""
     zitadel_client_id: str = ""
     zitadel_client_secret: str = ""
+    # OIDC discovery 文档缓存时长（秒）；配置 DCS Redis 后跨进程共享
+    oidc_cache_ttl_seconds: int = 3600
 
     # 存储
+    # 本地默认 SQLite；华为云 RDS 使用 PostgreSQL/MySQL 连接串
     database_url: str = "sqlite:///./data/classrecord.db"
     storage_dir: str = "./data/recordings"
     # App 安装包托管目录：放入 APK 与 version.json 即可提供应用内更新
     apk_dir: str = "./data/apk"
+
+    # 华为云 RDS 等外置数据库连接池（SQLite 不使用）
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_pool_recycle: int = 1800
+    db_pool_timeout: int = 30
+
+    # 华为云 DCS Redis（兼容 Redis 协议）；redis_url 为空时禁用缓存
+    redis_url: str = ""
+    redis_key_prefix: str = "classrecord:"
+    redis_socket_timeout_seconds: float = 3.0
+    redis_connect_timeout_seconds: float = 3.0
 
     # Whisper
     whisper_model_size: str = "large-v3"

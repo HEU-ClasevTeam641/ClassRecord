@@ -46,6 +46,27 @@ docker compose up -d --build
 
 不要将 `backend/.env`、录音、数据库或模型缓存提交到 Git。生产环境应使用 HTTPS，并保持 `COOKIE_SECURE=true`、`DISABLE_AUTH=false`。
 
+### 华为云 RDS 与 DCS Redis
+
+后端支持把数据库切换到华为云 RDS（PostgreSQL 或 MySQL），并用 DCS Redis 缓存 OIDC discovery 文档、提供 `/health` 探活；SQLite 仍可用于本地开发。
+
+1. 在华为云创建 RDS 与 DCS Redis 实例，确保容器所在网络可访问（同 VPC、对等连接或 EIP），安全组放行 5432/3306 与 6379。
+2. 在 `backend/.env` 设置连接串（密码含特殊字符需 URL 编码）：
+   - PostgreSQL：`DATABASE_URL=postgresql+psycopg2://<user>:<password>@<rds-host>:5432/classrecord?sslmode=require`
+   - MySQL：`DATABASE_URL=mysql+pymysql://<user>:<password>@<rds-host>:3306/classrecord?charset=utf8mb4`
+   - Redis：`REDIS_URL=rediss://:<password>@<dcs-host>:6379/0`（未配置时自动禁用缓存）
+3. 首次启动自动建表，RDS 账号需具备 DDL 权限；MySQL 库字符集使用 `utf8mb4`。
+4. 已有 SQLite 数据迁移（在 `backend` 目录，目标库需为新库）：
+
+   ````bash
+   python scripts/migrate_sqlite_to_rds.py \
+     --source sqlite:///./data/classrecord.db \
+     --target "$DATABASE_URL"
+   ````
+
+   默认目标库非空会拒绝；确认可清空后加 `--replace`。
+5. 健康检查 `GET /health` 返回数据库与 Redis 状态：正常 200，任一异常 503，可作为华为云 ELB 探活路径。
+
 ## 本地开发
 
 日常代码同步使用 GitHub 仓库 `origin`。工作副本初始化、需求流转和发布命令见 [开发与发布流程](docs/development-workflow.md)。
