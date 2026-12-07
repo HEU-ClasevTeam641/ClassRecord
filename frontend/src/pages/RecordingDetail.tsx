@@ -37,6 +37,11 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
   const [titleDraft, setTitleDraft] = useState('')
   const [titleBusy, setTitleBusy] = useState(false)
   const [titleError, setTitleError] = useState<string | null>(null)
+  // 课程分组（REQ-016）
+  const [editingCourse, setEditingCourse] = useState(false)
+  const [courseDraft, setCourseDraft] = useState('')
+  const [courseBusy, setCourseBusy] = useState(false)
+  const [courseError, setCourseError] = useState<string | null>(null)
   // 分享链接
   const [showShare, setShowShare] = useState(false)
   const [shareHours, setShareHours] = useState(24)
@@ -236,13 +241,34 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
     setTitleBusy(true)
     setTitleError(null)
     try {
-      await api.renameRecording(recording.id, title)
+      await api.updateRecording(recording.id, { title })
       setEditingTitle(false)
       onChanged?.()
     } catch (err) {
       setTitleError(err instanceof Error ? err.message : '重命名失败')
     } finally {
       setTitleBusy(false)
+    }
+  }
+
+  const startEditCourse = () => {
+    setCourseDraft(recording.course)
+    setEditingCourse(true)
+    setCourseError(null)
+  }
+
+  const handleUpdateCourse = async () => {
+    if (courseBusy) return
+    setCourseBusy(true)
+    setCourseError(null)
+    try {
+      await api.updateRecording(recording.id, { course: courseDraft.trim().slice(0, 64) })
+      setEditingCourse(false)
+      onChanged?.()
+    } catch (err) {
+      setCourseError(err instanceof Error ? err.message : '修改课程失败')
+    } finally {
+      setCourseBusy(false)
     }
   }
 
@@ -371,6 +397,49 @@ export default function RecordingDetail({ recording, onRetried, onChanged, onSel
         </div>
       )}
       {titleError && <p className="error">{titleError}</p>}
+
+      {recording.status !== 'recording' && !editingTitle && (
+        <div className="course-row">
+          {editingCourse ? (
+            <>
+              <input
+                type="text"
+                className="ask-input course-input"
+                placeholder="课程名（留空表示未分组）"
+                value={courseDraft}
+                autoFocus
+                maxLength={64}
+                onChange={(e) => setCourseDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    handleUpdateCourse()
+                  } else if (e.key === 'Escape') {
+                    setEditingCourse(false)
+                  }
+                }}
+                disabled={courseBusy}
+              />
+              <button className="btn small" onClick={handleUpdateCourse} disabled={courseBusy}>
+                {courseBusy ? '保存中...' : '保存'}
+              </button>
+              <button className="btn small" onClick={() => setEditingCourse(false)} disabled={courseBusy}>
+                取消
+              </button>
+            </>
+          ) : (
+            <>
+              <span className={`record-tag course-tag ${recording.course ? '' : 'course-tag-empty'}`}>
+                {recording.course || '未分组'}
+              </span>
+              <button className="btn small icon-btn" title="修改课程" onClick={startEditCourse}>
+                ✏️
+              </button>
+            </>
+          )}
+          {courseError && <span className="error">{courseError}</span>}
+        </div>
+      )}
 
       {(hasSummary || hasTranscript) && (
         <div className="detail-actions">

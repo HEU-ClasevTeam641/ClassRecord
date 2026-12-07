@@ -1214,6 +1214,92 @@
   background: color-mix(in srgb, var(--primary) 8%, transparent);
 }
 
+/* 课程分组（REQ-016） */
+.course-chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.course-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.course-chip.active {
+  border-color: var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.course-chip-count {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+  font-size: 12px;
+  text-align: center;
+}
+
+.course-stats {
+  margin: 4px 0 10px;
+  color: var(--text-secondary, #8a919f);
+  font-size: 13px;
+}
+
+.course-group {
+  margin-bottom: 14px;
+}
+
+.course-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 4px;
+}
+
+.course-group-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.course-tag {
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.course-tag.course-tag-empty {
+  border-color: var(--border);
+  color: var(--text-secondary, #8a919f);
+  background: transparent;
+}
+
+.course-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+.course-input {
+  max-width: 260px;
+}
+
 .list-item-title {
   display: flex;
   align-items: center;

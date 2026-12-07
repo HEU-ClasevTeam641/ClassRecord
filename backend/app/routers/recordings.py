@@ -29,10 +29,11 @@ from app.live_state import (
     active_recordings as _active_live_recordings,
     finishing_recordings,
 )
-from app.models import HomeworkExtractionJob, QaRecord, Recording, RecordingStatus, SegmentSummary, User
+from app.models import HomeworkExtractionJob, HomeworkTask, QaRecord, Recording, RecordingStatus, SegmentSummary, User
 from app.pipeline import merge_recordings, process_recording, remove_recording_files, retry_summarize
 from app.schemas import (
     AskQuestionIn,
+    CourseSummaryOut,
     ExtractHomeworkIn,
     HomeworkOut,
     MergeRecordingsIn,
@@ -55,28 +56,33 @@ ALLOWED_EXTENSIONS = {".webm", ".wav", ".mp3", ".m4a", ".ogg", ".mp4"}
 
 
 @router.get("", response_model=list[RecordingOut])
-async def list_recordings(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return (
-        db.query(Recording)
-        .filter(Recording.user_id == user.id)
-        .order_by(Recording.created_at.desc())
-        .all()
-    )
+async def list_recordings(
+    course: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Recording).filter(Recording.user_id == user.id)
+    if course is not None:
+        query = query.filter(Recording.course == course)
+    return query.order_by(Recording.created_at.desc()).all()
 
 
 @router.get("/compact", response_model=list[RecordingListOut])
-async def list_compact_recordings(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def list_compact_recordings(
+    course: str | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """供列表轮询使用的轻量记录元数据，正文按需通过详情接口加载。"""
-    recordings = (
-        db.query(Recording)
-        .filter(Recording.user_id == user.id)
-        .order_by(Recording.created_at.desc())
-        .all()
-    )
+    query = db.query(Recording).filter(Recording.user_id == user.id)
+    if course is not None:
+        query = query.filter(Recording.course == course)
+    recordings = query.order_by(Recording.created_at.desc()).all()
     return [
         RecordingListOut(
             id=recording.id,
             title=recording.title,
+            course=recording.course,
             status=recording.status,
             record_type=recording.record_type,
             is_live=recording.is_live,
@@ -87,6 +93,41 @@ async def list_compact_recordings(user: User = Depends(get_current_user), db: Se
             updated_at=recording.updated_at,
         )
         for recording in recordings
+    ]
+
+
+@router.get("/courses", response_model=list[CourseSummaryOut])
+async def list_course_summaries(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """按课程聚合：记录数、最近课堂时间、未完成作业任务数；空课程名表示未分组。"""
+    rows = (
+        db.query(Recording.course, func.count(Recording.id), func.max(Recording.created_at))
+        .filter(Recording.user_id == user.id)
+        .group_by(Recording.course)
+        .all()
+    )
+    open_rows = (
+        db.query(Recording.course, func.count(HomeworkTask.id))
+        .join(HomeworkTask, HomeworkTask.recording_id == Recording.id)
+        .filter(
+            Recording.user_id == user.id,
+            Recording.record_type == "class",
+            HomeworkTask.completed.is_(False),
+        )
+        .group_by(Recording.course)
+        .all()
+    )
+    open_by_course = {course or "": count for course, count in open_rows}
+    return [
+        CourseSummaryOut(
+            course=course or "",
+            recording_count=count,
+            homework_open=open_by_course.get(course or "", 0),
+            last_recorded_at=last_recorded,
+        )
+        for course, count, last_recorded in rows
     ]
 
 
@@ -116,14 +157,19 @@ async def update_recording(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """修改记录标题。"""
+    """修改记录标题与课程分组。"""
     recording = db.get(Recording, recording_id)
     if recording is None or recording.user_id != user.id:
         raise HTTPException(status_code=404, detail="记录不存在")
-    title = payload.title.strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="标题不能为空")
-    recording.title = title[:255]
+    if payload.title is None and payload.course is None:
+        raise HTTPException(status_code=400, detail="没有需要更新的字段")
+    if payload.title is not None:
+        title = payload.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="标题不能为空")
+        recording.title = title[:255]
+    if payload.course is not None:
+        recording.course = payload.course.strip()[:64]
     db.add(recording)
     db.commit()
     db.refresh(recording)
@@ -161,7 +207,7 @@ async def merge_into_recording(
     return main
 
 
-async def _run_homework_job(job_id: str, recordings: list[tuple[str, str]]) -> None:
+async def _run_homework_job(job_id: str, recordings: list[tuple[str, str]], course: str = "") -> None:
     with SessionLocal() as db:
         job = db.get(HomeworkExtractionJob, job_id)
         if job is None:
@@ -188,7 +234,40 @@ async def _run_homework_job(job_id: str, recordings: list[tuple[str, str]]) -> N
             job.status = "completed"
             job.homework = homework
             job.error = None
+            _materialize_homework_result(db, job, course)
             db.commit()
+
+
+def _materialize_homework_result(
+    db: Session, job: HomeworkExtractionJob, course: str = ""
+) -> None:
+    """把整理结果固化为一条待办作业记录（幂等：已有结果记录时跳过）。
+
+    修复 BUG-026：此前结果记录仅在启动回填时生成，运行中完成的任务
+    `result_recording_id` 为空，前端轮询会误报失败。
+    """
+    if job.result_recording_id is not None:
+        return
+    try:
+        source_count = len(json.loads(job.recording_names_json))
+    except (TypeError, ValueError):
+        source_count = 0
+    recording = Recording(
+        user_id=job.user_id,
+        title=f"待办与作业 · {source_count} 节课" if source_count else "待办与作业",
+        course=course[:64],
+        filename=f"homework-{job.id}.md",
+        status=RecordingStatus.COMPLETED,
+        record_type="homework",
+        summary_text=job.homework,
+        is_live=False,
+        is_paused=False,
+        auto_summary=False,
+        language="zh",
+    )
+    db.add(recording)
+    db.flush()
+    job.result_recording_id = recording.id
 
 
 def _homework_job_out(job: HomeworkExtractionJob) -> HomeworkOut:
@@ -208,23 +287,50 @@ async def extract_homework_from_recordings(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """从用户选择的多条课堂记录中提取作业清单。"""
-    recording_ids = list(dict.fromkeys(payload.recording_ids))
-    if len(recording_ids) < 2:
-        raise HTTPException(status_code=400, detail="请至少选择 2 条记录")
+    """从用户选择的多条课堂记录中提取作业清单；传 course 时按课程自动选课。"""
+    if payload.course:
+        course = payload.course.strip()
+        if not course:
+            raise HTTPException(status_code=400, detail="课程名不能为空")
+        candidates = (
+            db.query(Recording)
+            .filter(
+                Recording.user_id == user.id,
+                Recording.record_type == "class",
+                Recording.course == course,
+                Recording.status != RecordingStatus.RECORDING,
+            )
+            .order_by(Recording.created_at.asc(), Recording.id.asc())
+            .all()
+        )
+        ordered = [
+            recording
+            for recording in candidates
+            if recording.transcript_text and recording.transcript_text.strip()
+        ]
+        if len(ordered) < 2:
+            raise HTTPException(
+                status_code=400,
+                detail=f"课程「{course}」下有转写文本的课堂记录不足 2 条",
+            )
+        recording_ids = [recording.id for recording in ordered]
+    else:
+        recording_ids = list(dict.fromkeys(payload.recording_ids))
+        if len(recording_ids) < 2:
+            raise HTTPException(status_code=400, detail="请至少选择 2 条记录")
 
-    recordings = db.query(Recording).filter(Recording.id.in_(recording_ids)).all()
-    if len(recordings) != len(recording_ids):
-        raise HTTPException(status_code=404, detail="部分记录不存在")
-    for recording in recordings:
-        if recording.user_id != user.id:
-            raise HTTPException(status_code=403, detail="存在不属于当前用户的记录")
-        if recording.status == RecordingStatus.RECORDING:
-            raise HTTPException(status_code=400, detail=f"「{recording.title}」正在录制中，暂不能提取作业")
-        if not recording.transcript_text or not recording.transcript_text.strip():
-            raise HTTPException(status_code=400, detail=f"「{recording.title}」没有转写文本")
+        recordings = db.query(Recording).filter(Recording.id.in_(recording_ids)).all()
+        if len(recordings) != len(recording_ids):
+            raise HTTPException(status_code=404, detail="部分记录不存在")
+        for recording in recordings:
+            if recording.user_id != user.id:
+                raise HTTPException(status_code=403, detail="存在不属于当前用户的记录")
+            if recording.status == RecordingStatus.RECORDING:
+                raise HTTPException(status_code=400, detail=f"「{recording.title}」正在录制中，暂不能提取作业")
+            if not recording.transcript_text or not recording.transcript_text.strip():
+                raise HTTPException(status_code=400, detail=f"「{recording.title}」没有转写文本")
 
-    ordered = sorted(recordings, key=lambda item: (item.created_at, item.id))
+        ordered = sorted(recordings, key=lambda item: (item.created_at, item.id))
     job_id = uuid.uuid4().hex
     recording_names = [recording.title for recording in ordered]
     job = HomeworkExtractionJob(
@@ -239,6 +345,7 @@ async def extract_homework_from_recordings(
         _run_homework_job,
         job_id,
         [(recording.title, recording.transcript_text.strip()) for recording in ordered],
+        course if payload.course else "",
     )
     return HomeworkOut(
         job_id=job_id,
@@ -356,6 +463,7 @@ async def upload_recording(
     preset: str = Form("default"),
     language: str = Form("zh"),
     auto_summary: bool = Form(True),
+    course: str = Form(""),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -373,6 +481,7 @@ async def upload_recording(
     recording = Recording(
         user_id=user.id,
         title=title,
+        course=course.strip()[:64],
         filename=stored_name,
         status=RecordingStatus.UPLOADED,
         language=language,
@@ -451,6 +560,7 @@ async def create_live_recording(
     title: str = Form(...),
     language: str = Form("zh"),
     auto_summary: bool = Form(True),
+    course: str = Form(""),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -459,6 +569,7 @@ async def create_live_recording(
     recording = Recording(
         user_id=user.id,
         title=title,
+        course=course.strip()[:64],
         filename=stored_name,
         status=RecordingStatus.RECORDING,
         is_live=True,

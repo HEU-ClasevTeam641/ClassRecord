@@ -25,6 +25,7 @@ class RecordingOut(ApiModel):
 
     id: int
     title: str
+    course: str = ""
     status: RecordingStatus
     transcript_text: str | None
     summary_text: str | None
@@ -45,6 +46,7 @@ class RecordingListOut(ApiModel):
 
     id: int
     title: str
+    course: str = ""
     status: RecordingStatus
     record_type: str
     is_live: bool
@@ -56,7 +58,17 @@ class RecordingListOut(ApiModel):
 
 
 class RecordingUpdateIn(ApiModel):
-    title: str
+    title: str | None = None
+    course: str | None = None
+
+
+class CourseSummaryOut(ApiModel):
+    """单课程的聚合信息：记录数、最近课堂时间、未完成作业任务数。"""
+
+    course: str
+    recording_count: int
+    homework_open: int = 0
+    last_recorded_at: datetime.datetime | None = None
 
 
 class ShareLinkIn(ApiModel):
@@ -70,7 +82,10 @@ class MergeRecordingsIn(ApiModel):
 
 
 class ExtractHomeworkIn(ApiModel):
-    recording_ids: list[int]
+    # 显式选择的课堂记录；与 course 二选一
+    recording_ids: list[int] = Field(default_factory=list)
+    # 按课程整理：自动选取该课程下全部有转写的普通课堂记录
+    course: str | None = None
 
 
 class HomeworkOut(ApiModel):
