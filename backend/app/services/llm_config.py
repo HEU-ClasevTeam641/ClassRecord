@@ -67,7 +67,8 @@ PROVIDER_PRESETS: list[dict] = [
 
 def _fernet() -> Fernet:
     """由 APP_SECRET_KEY 派生固定密钥，保证重启后仍能解密。"""
-    digest = hashlib.sha256(get_settings().app_secret_key.encode("utf-8")).digest()
+    secret = get_settings().app_secret_key or "classrecord-local-llm-key"
+    digest = hashlib.sha256(secret.encode("utf-8")).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 
 

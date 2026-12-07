@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     # 应用
     cors_origins: str = ""  # 逗号分隔的前端开发服务器地址
     local_user_id: PositiveInt | None = None
+    # 用户级大模型 API Key 的加密密钥；留空使用内置开发密钥，生产环境必须设置
+    app_secret_key: str = ""
 
     # 存储
     database_url: str = "sqlite:///./data/classrecord.db"
