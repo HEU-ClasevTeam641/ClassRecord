@@ -44,6 +44,7 @@ from app.schemas import (
     ShareLinkIn,
     ShareLinkOut,
 )
+from app.services.llm_config import resolve_llm_config
 from app.services.llm_service import answer_question, extract_homework
 
 router = APIRouter(prefix="/api/recordings", tags=["recordings"])
@@ -167,9 +168,10 @@ async def _run_homework_job(job_id: str, recordings: list[tuple[str, str]]) -> N
             return
         job.status = "processing"
         db.commit()
+        llm_config = resolve_llm_config(db, job.user_id)
 
     try:
-        homework = await extract_homework(recordings)
+        homework = await extract_homework(recordings, config=llm_config)
     except Exception as exc:  # noqa: BLE001 - 将 LLM 错误转为前端可读状态
         logger.exception("提取作业任务 %s 失败", job_id)
         with SessionLocal() as db:
@@ -706,7 +708,9 @@ async def ask_question(
     if not question:
         raise HTTPException(status_code=400, detail="问题不能为空")
 
-    answer = await answer_question(recording.transcript_text, question)
+    answer = await answer_question(
+        recording.transcript_text, question, config=resolve_llm_config(db, user.id)
+    )
     qa = QaRecord(recording_id=recording.id, question=question, answer=answer)
     db.add(qa)
     db.commit()

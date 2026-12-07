@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models import Recording, RecordingStatus, SegmentSummary
+from app.services.llm_config import resolve_llm_config
 from app.services.llm_service import summarize_segment, summarize_transcript
 from app.services.whisper_service import transcribe_audio
 
@@ -333,7 +334,9 @@ async def generate_segment_summary(session: LiveSession) -> SegmentSummary | Non
         return None
     db = SessionLocal()
     try:
-        summary = await summarize_segment(segment_text)
+        source_recording = db.get(Recording, session.recording_id)
+        config = resolve_llm_config(db, source_recording.user_id) if source_recording else None
+        summary = await summarize_segment(segment_text, config=config)
         record = SegmentSummary(
             recording_id=session.recording_id,
             seq=session.segment_seq,
@@ -370,7 +373,11 @@ async def finalize_live_recording(recording_id: int) -> None:
             return
         try:
             _update_status(db, recording, RecordingStatus.SUMMARIZING, is_paused=False)
-            summary = await summarize_transcript(recording.transcript_text, title=recording.title)
+            summary = await summarize_transcript(
+                recording.transcript_text,
+                title=recording.title,
+                config=resolve_llm_config(db, recording.user_id),
+            )
             _update_status(db, recording, RecordingStatus.COMPLETED, summary_text=summary)
         except Exception as exc:  # noqa: BLE001
             logger.exception("实时录制 %s 结束总结失败", recording_id)

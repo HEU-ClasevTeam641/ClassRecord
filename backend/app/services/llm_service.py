@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.config import get_settings
+from app.services.llm_config import LlmRuntimeConfig, server_default_config
 
 settings = get_settings()
 
@@ -28,9 +29,25 @@ class HomeworkExtractionResult:
     tasks: list[HomeworkTaskData]
 
 
-async def summarize_transcript(transcript_text: str, title: str | None = None) -> str:
-    if not settings.llm_api_key:
-        raise RuntimeError("未配置 LLM_API_KEY，请在环境变量中设置大模型 API Key")
+def _resolve(config: LlmRuntimeConfig | None) -> LlmRuntimeConfig:
+    return config or server_default_config()
+
+
+def _require_key(config: LlmRuntimeConfig) -> None:
+    if not config.api_key:
+        raise RuntimeError(
+            "未配置大模型 API Key，请在「模型设置」中填写，或在服务器 .env 设置 LLM_API_KEY"
+        )
+
+
+async def summarize_transcript(
+    transcript_text: str,
+    title: str | None = None,
+    *,
+    config: LlmRuntimeConfig | None = None,
+) -> str:
+    config = _resolve(config)
+    _require_key(config)
 
     user_content = (
         f"课堂主题：{title}\n\n课堂语音转写文本：\n{transcript_text}"
@@ -41,26 +58,33 @@ async def summarize_transcript(transcript_text: str, title: str | None = None) -
         [
             {"role": "system", "content": settings.llm_summary_prompt},
             {"role": "user", "content": user_content},
-        ]
+        ],
+        config,
     )
 
 
-async def summarize_segment(segment_text: str) -> str:
+async def summarize_segment(segment_text: str, *, config: LlmRuntimeConfig | None = None) -> str:
     """实时录制的分段小结：文本短、上下文少，使用轻量专用 prompt。"""
-    if not settings.llm_api_key:
-        raise RuntimeError("未配置 LLM_API_KEY，请在环境变量中设置大模型 API Key")
+    config = _resolve(config)
+    _require_key(config)
 
     return await _chat_completion(
         [
             {"role": "system", "content": settings.llm_segment_prompt},
             {"role": "user", "content": segment_text},
-        ]
+        ],
+        config,
     )
 
 
-async def answer_question(transcript_text: str, question: str) -> str:
-    if not settings.llm_api_key:
-        raise RuntimeError("未配置 LLM_API_KEY，请在环境变量中设置大模型 API Key")
+async def answer_question(
+    transcript_text: str,
+    question: str,
+    *,
+    config: LlmRuntimeConfig | None = None,
+) -> str:
+    config = _resolve(config)
+    _require_key(config)
 
     system_prompt = (
         "你是一名专业的课堂记录助手。用户会给你一段课堂语音转写文本，以及一个关于这段内容的问题。"
@@ -71,13 +95,18 @@ async def answer_question(transcript_text: str, question: str) -> str:
         [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"课堂转写文本：\n{transcript_text}\n\n问题：{question}"},
-        ]
+        ],
+        config,
     )
 
 
-async def extract_homework(recordings: list[tuple[str, str]]) -> HomeworkExtractionResult:
-    if not settings.llm_api_key:
-        raise RuntimeError("未配置 LLM_API_KEY，请在环境变量中设置大模型 API Key")
+async def extract_homework(
+    recordings: list[tuple[str, str]],
+    *,
+    config: LlmRuntimeConfig | None = None,
+) -> HomeworkExtractionResult:
+    config = _resolve(config)
+    _require_key(config)
 
     summary_parts = [
         f"课程编号：{index}\n课程记录：{title}\n课堂总结：\n{text}"
@@ -97,9 +126,20 @@ async def extract_homework(recordings: list[tuple[str, str]]) -> HomeworkExtract
         [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": "\n\n---\n\n".join(summary_parts)},
-        ]
+        ],
+        config,
     )
     return _parse_homework_result(raw, recordings)
+
+
+async def test_llm_connection(config: LlmRuntimeConfig) -> str:
+    """用最小请求验证供应商地址、模型名与 Key 是否可用。"""
+    _require_key(config)
+    return await _chat_completion(
+        [{"role": "user", "content": "请回复“连接成功”四个字。"}],
+        config,
+        max_tokens=16,
+    )
 
 
 def _parse_homework_result(
@@ -178,14 +218,21 @@ def _parse_homework_result(
     return HomeworkExtractionResult(title=title, markdown="\n".join(lines), tasks=tasks)
 
 
-async def _chat_completion(messages: list[dict[str, str]]) -> str:
-    url = f"{settings.llm_base_url.rstrip('/')}/chat/completions"
+async def _chat_completion(
+    messages: list[dict[str, str]],
+    config: LlmRuntimeConfig,
+    *,
+    max_tokens: int | None = None,
+) -> str:
+    url = f"{config.base_url.rstrip('/')}/chat/completions"
     payload = {
-        "model": settings.llm_model,
+        "model": config.model,
         "messages": messages,
         "temperature": 0.3,
     }
-    headers = {"Authorization": f"Bearer {settings.llm_api_key}"}
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    headers = {"Authorization": f"Bearer {config.api_key}"}
 
     # 整节课转写文本很长，LLM 生成耗时可能超过 3 分钟，读超时须足够宽
     # （连接超时单独收紧，快速暴露网络不通问题）

@@ -144,3 +144,38 @@ class QaRecordOut(ApiModel):
     question: str
     answer: str
     created_at: datetime.datetime
+
+class LlmProviderPreset(ApiModel):
+    key: str
+    label: str
+    base_url: str
+    models: list[str] = Field(default_factory=list)
+
+
+class LlmSettingsOut(ApiModel):
+    """用户模型设置：只返回 Key 是否已配置与掩码，绝不返回明文。"""
+
+    using_server_default: bool
+    provider: str
+    base_url: str
+    model: str
+    api_key_set: bool
+    api_key_hint: str | None
+    server_default_base_url: str
+    server_default_model: str
+    server_default_api_key_set: bool
+    presets: list[LlmProviderPreset] = Field(default_factory=list)
+
+
+class LlmSettingsIn(ApiModel):
+    use_server_default: bool = False
+    provider: str = "custom"
+    base_url: str = ""
+    model: str = ""
+    # 留空表示沿用已保存的 Key；首次配置必须填写
+    api_key: str | None = None
+
+
+class LlmTestOut(ApiModel):
+    ok: bool
+    message: str

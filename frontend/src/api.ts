@@ -54,6 +54,39 @@ export interface QaRecord {
   created_at: string
 }
 
+export interface LlmProviderPreset {
+  key: string
+  label: string
+  base_url: string
+  models: string[]
+}
+
+export interface LlmSettings {
+  using_server_default: boolean
+  provider: string
+  base_url: string
+  model: string
+  api_key_set: boolean
+  api_key_hint: string | null
+  server_default_base_url: string
+  server_default_model: string
+  server_default_api_key_set: boolean
+  presets: LlmProviderPreset[]
+}
+
+export interface LlmSettingsInput {
+  use_server_default: boolean
+  provider: string
+  base_url: string
+  model: string
+  api_key?: string | null
+}
+
+export interface LlmTestResult {
+  ok: boolean
+  message: string
+}
+
 export interface SegmentSummary {
   id: number
   seq: number
@@ -152,6 +185,20 @@ export const api = {
     }),
   listQa: (id: number) => request<QaRecord[]>(`/api/recordings/${id}/qa`),
   listPresets: () => request<Preset[]>('/api/recordings/presets'),
+  getLlmSettings: () => request<LlmSettings>('/api/settings/llm'),
+  updateLlmSettings: (payload: LlmSettingsInput) =>
+    request<LlmSettings>('/api/settings/llm', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  resetLlmSettings: () => request<LlmSettings>('/api/settings/llm', { method: 'DELETE' }),
+  testLlmSettings: (payload: LlmSettingsInput) =>
+    request<LlmTestResult>('/api/settings/llm/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   // 为已有转写的记录手动生成（或重新生成）总结
   summarizeRecording: (id: number) =>
     request<Recording>(`/api/recordings/${id}/summarize`, { method: 'POST' }),

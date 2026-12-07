@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import './App.css'
 import { api, type Recording, type RecordingListItem } from './api'
 import LiveRecorder from './pages/LiveRecorder'
+import LlmSettings from './pages/LlmSettings'
 import Recorder from './pages/Recorder'
 import RecordingDetail from './pages/RecordingDetail'
 import RecordingList from './pages/RecordingList'
@@ -30,6 +31,7 @@ function Dashboard() {
   const [recordMode, setRecordMode] = useState<RecordMode>('upload')
   // 移动端（<860px）双视图：false 显示列表，true 显示详情（带返回按钮）
   const [mobileShowDetail, setMobileShowDetail] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
   const { mode, setMode } = useTheme()
   const pull = usePullToRefresh()
 
@@ -156,6 +158,13 @@ function Dashboard() {
       <header className="header">
         <h1>课堂记录助手</h1>
         <div>
+          <button
+            className="btn small"
+            title="模型设置"
+            onClick={() => setShowSettings(true)}
+          >
+            ⚙️
+          </button>
           <ThemeSwitch mode={mode} onChange={setMode} />
           <button
             className="btn small"
@@ -166,6 +175,8 @@ function Dashboard() {
           </button>
         </div>
       </header>
+
+      {showSettings && <LlmSettings onClose={() => setShowSettings(false)} />}
 
       <main className={`main ${mobileShowDetail ? 'mobile-show-detail' : ''}`}>
         <div className="left-col">
@@ -223,6 +234,7 @@ function Dashboard() {
 }
 
 export default function App() {
+
   // 分享链接路由（/s/{token}）：无需登录，SPA fallback 会把该路径交给前端处理
   const shareMatch = window.location.pathname.match(/^\/s\/([A-Za-z0-9_-]+)\/?$/)
   if (shareMatch) {

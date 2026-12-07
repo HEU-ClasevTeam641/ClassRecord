@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models import Recording, RecordingStatus, SegmentSummary
+from app.services.llm_config import resolve_llm_config
 from app.services.llm_service import summarize_transcript
 from app.services.whisper_service import transcribe_audio
 
@@ -61,7 +62,11 @@ async def process_recording(
                 return
 
             _update_status(db, recording, RecordingStatus.SUMMARIZING)
-            summary = await summarize_transcript(transcript, title=recording.title)
+            summary = await summarize_transcript(
+                transcript,
+                title=recording.title,
+                config=resolve_llm_config(db, recording.user_id),
+            )
             _update_status(db, recording, RecordingStatus.COMPLETED, summary_text=summary)
         except Exception as exc:  # noqa: BLE001 - 记录任意处理失败原因供前端展示
             logger.exception("处理录音 %s 失败", recording_id)
@@ -85,7 +90,11 @@ async def retry_summarize(recording_id: int) -> None:
 
         try:
             _update_status(db, recording, RecordingStatus.SUMMARIZING, error_message=None)
-            summary = await summarize_transcript(recording.transcript_text, title=recording.title)
+            summary = await summarize_transcript(
+                recording.transcript_text,
+                title=recording.title,
+                config=resolve_llm_config(db, recording.user_id),
+            )
             _update_status(db, recording, RecordingStatus.COMPLETED, summary_text=summary)
         except Exception as exc:  # noqa: BLE001
             logger.exception("重试总结录音 %s 失败", recording_id)
@@ -153,7 +162,11 @@ async def merge_recordings(main_id: int, source_ids: list[int]) -> None:
 
         try:
             _update_status(db, main, RecordingStatus.SUMMARIZING)
-            summary = await summarize_transcript(merged_transcript, title=main.title)
+            summary = await summarize_transcript(
+                merged_transcript,
+                title=main.title,
+                config=resolve_llm_config(db, main.user_id),
+            )
             _update_status(db, main, RecordingStatus.COMPLETED, summary_text=summary)
         except Exception as exc:  # noqa: BLE001
             logger.exception("合并录音 %s 重新总结失败", main_id)
