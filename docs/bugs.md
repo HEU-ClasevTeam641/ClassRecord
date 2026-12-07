@@ -3,7 +3,7 @@
 > 状态说明：未修复 / 已修复
 > 后续修复按编号引用，修复后更新状态并注明提交
 
-## BUG-025 修复中
+## BUG-025 已修复（ce6bb36，待人工验收）
 - 位置：backend/app/routers/recordings.py、frontend/src/api.ts
 - 描述：前端已实现待办作业记录的待办列表展示与勾选（REQ-003），api.ts 调用 `GET/PATCH /api/recordings/{id}/homework-tasks`，schemas.py 也已定义 HomeworkTaskOut，但后端从未实现这两个路由，请求被 `/{recording_id}` 动态路由接管返回 405/422，待办列表无法加载和勾选。随 REQ-014 一并补齐。
 
