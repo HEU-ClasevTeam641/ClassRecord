@@ -68,6 +68,12 @@ def _ensure_sqlite_columns() -> None:
                 text("ALTER TABLE homework_extraction_jobs ADD COLUMN result_recording_id INTEGER")
             )
 
+    if "homework_tasks" in inspector.get_table_names():
+        task_columns = {c["name"] for c in inspector.get_columns("homework_tasks")}
+        with engine.begin() as conn:
+            if "quote" not in task_columns:
+                conn.execute(text("ALTER TABLE homework_tasks ADD COLUMN quote TEXT"))
+
 
 _ensure_sqlite_columns()
 

@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import datetime
 import json
 import logging
@@ -29,12 +29,29 @@ from app.live_state import (
     active_recordings as _active_live_recordings,
     finishing_recordings,
 )
-from app.models import HomeworkExtractionJob, QaRecord, Recording, RecordingStatus, SegmentSummary, User
-from app.pipeline import merge_recordings, process_recording, remove_recording_files, retry_summarize
+from app.models import (
+    HomeworkExtractionJob,
+    HomeworkTask,
+    QaRecord,
+    Recording,
+    RecordingStatus,
+    SegmentSummary,
+    User,
+)
+from app.pipeline import (
+    extract_homework_for_recording,
+    merge_recordings,
+    process_recording,
+    remove_recording_files,
+    retry_summarize,
+)
 from app.schemas import (
     AskQuestionIn,
     ExtractHomeworkIn,
     HomeworkOut,
+    HomeworkTaskOut,
+    HomeworkTaskSourceOut,
+    HomeworkTaskUpdateIn,
     MergeRecordingsIn,
     QaRecordOut,
     RecordingListOut,
@@ -273,6 +290,99 @@ async def get_homework_job(
     if job is None or job.user_id != user.id:
         raise HTTPException(status_code=404, detail="作业提取任务不存在或已过期")
     return _homework_job_out(job)
+
+
+def _homework_task_out(db: Session, task: HomeworkTask) -> HomeworkTaskOut:
+    try:
+        source_ids = json.loads(task.source_recording_ids_json)
+    except (TypeError, ValueError):
+        source_ids = []
+    sources = []
+    for source_id in source_ids if isinstance(source_ids, list) else []:
+        source = db.get(Recording, source_id)
+        if source is not None:
+            sources.append(HomeworkTaskSourceOut(id=source.id, title=source.title))
+    return HomeworkTaskOut(
+        id=task.id,
+        content=task.content,
+        deadline=task.deadline,
+        details=task.details,
+        quote=task.quote,
+        completed=task.completed,
+        sort_order=task.sort_order,
+        sources=sources,
+    )
+
+
+@router.get("/{recording_id}/homework-tasks", response_model=list[HomeworkTaskOut])
+async def list_homework_tasks(
+    recording_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
+    """返回一条记录的待办/作业重点列表（待办作业汇总记录与单节课作业重点共用）。"""
+    recording = db.get(Recording, recording_id)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="记录不存在")
+    tasks = (
+        db.query(HomeworkTask)
+        .filter(HomeworkTask.recording_id == recording.id)
+        .order_by(HomeworkTask.sort_order, HomeworkTask.id)
+        .all()
+    )
+    return [_homework_task_out(db, task) for task in tasks]
+
+
+@router.patch("/{recording_id}/homework-tasks/{task_id}", response_model=HomeworkTaskOut)
+async def update_homework_task(
+    recording_id: int,
+    task_id: int,
+    payload: HomeworkTaskUpdateIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """更新待办/作业重点的完成状态。"""
+    recording = db.get(Recording, recording_id)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="记录不存在")
+    task = db.get(HomeworkTask, task_id)
+    if task is None or task.recording_id != recording_id:
+        raise HTTPException(status_code=404, detail="待办项不存在")
+    task.completed = payload.completed
+    db.add(task)
+    db.commit()
+    db.refresh(task)
+    return _homework_task_out(db, task)
+
+
+@router.post("/{recording_id}/homework-tasks/extract", response_model=list[HomeworkTaskOut])
+async def extract_recording_homework_tasks(
+    recording_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """手动提取（或重新提取）一条课堂记录的作业重点及截止时间。"""
+    recording = db.get(Recording, recording_id)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="记录不存在")
+    if recording.record_type == "homework":
+        raise HTTPException(status_code=400, detail="待办作业汇总记录无需提取作业重点")
+    if not recording.transcript_text or not recording.transcript_text.strip():
+        raise HTTPException(status_code=400, detail="该记录还没有转写文本，无法提取作业重点")
+
+    try:
+        await extract_homework_for_recording(recording.id)
+    except RuntimeError as exc:  # 如未配置 LLM_API_KEY
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 - LLM 网络或解析错误
+        logger.exception("手动提取记录 %s 作业重点失败", recording_id)
+        raise HTTPException(status_code=502, detail=f"提取作业重点失败：{exc}")
+
+    tasks = (
+        db.query(HomeworkTask)
+        .filter(HomeworkTask.recording_id == recording.id)
+        .order_by(HomeworkTask.sort_order, HomeworkTask.id)
+        .all()
+    )
+    return [_homework_task_out(db, task) for task in tasks]
 
 
 @router.post("/{recording_id}/finish", response_model=RecordingOut)

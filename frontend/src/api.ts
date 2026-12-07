@@ -113,6 +113,7 @@ export interface HomeworkTask {
   content: string
   deadline: string | null
   details: string | null
+  quote: string | null
   completed: boolean
   sort_order: number
   sources: { id: number; title: string }[]
@@ -236,6 +237,11 @@ export const api = {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ completed }),
+    }),
+  // 手动提取（或重新提取）单节课的作业重点，返回最新任务列表
+  extractRecordingHomework: (recordingId: number) =>
+    request<HomeworkTask[]>(`/api/recordings/${recordingId}/homework-tasks/extract`, {
+      method: 'POST',
     }),
   createLiveRecording: (title: string, language: string, autoSummary: boolean) => {
     const form = new FormData()

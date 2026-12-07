@@ -24,6 +24,7 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.models import Recording, RecordingStatus, SegmentSummary
 from app.services.llm_config import resolve_llm_config
+from app.pipeline import _auto_extract_homework
 from app.services.llm_service import summarize_segment, summarize_transcript
 from app.services.whisper_service import transcribe_audio
 
@@ -379,6 +380,8 @@ async def finalize_live_recording(recording_id: int) -> None:
                 config=resolve_llm_config(db, recording.user_id),
             )
             _update_status(db, recording, RecordingStatus.COMPLETED, summary_text=summary)
+            # 总结完成后再提取作业重点：状态已置 completed，前端可先看到总结
+            await _auto_extract_homework(recording_id)
         except Exception as exc:  # noqa: BLE001
             logger.exception("实时录制 %s 结束总结失败", recording_id)
             _update_status(db, recording, RecordingStatus.FAILED, error_message=str(exc), is_paused=False)

@@ -96,6 +96,7 @@ class HomeworkTaskOut(ApiModel):
     content: str
     deadline: str | None
     details: str | None
+    quote: str | None = None
     completed: bool
     sort_order: int
     sources: list[HomeworkTaskSourceOut] = Field(default_factory=list)
