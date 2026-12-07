@@ -19,7 +19,6 @@ class HomeworkTaskData:
     source_indexes: list[int]
     deadline: str | None = None
     details: str | None = None
-    quote: str | None = None
 
 
 @dataclass
@@ -101,71 +100,6 @@ async def extract_homework(recordings: list[tuple[str, str]]) -> HomeworkExtract
         ]
     )
     return _parse_homework_result(raw, recordings)
-
-
-async def extract_recording_homework(
-    title: str, transcript_text: str, summary_text: str
-) -> list[HomeworkTaskData]:
-    """从单节课的总结与转写中提取作业/任务重点及截止时间。
-
-    返回的每条任务附带 quote（转写原文片段），供前端在转写原文中定位高亮。
-    """
-    if not settings.llm_api_key:
-        raise RuntimeError("未配置 LLM_API_KEY，请在环境变量中设置大模型 API Key")
-
-    system_prompt = (
-        "你是一名专业的课堂记录助手。请根据课堂总结和课堂语音转写文本，"
-        "找出老师布置的作业、任务、练习、阅读、提交要求及其截止时间。"
-        "合并语义重复的事项，只依据总结和转写中出现的信息，不要编造。"
-        "只输出一个 JSON 对象，不要使用 Markdown 代码块或附加说明，格式为："
-        '{"tasks":[{"content":"作业或任务名称","quote":"转写原文中布置该作业的原句片段","deadline":"截止时间或null","details":"具体要求或null"}]}。'
-        "content 简明扼要，不超过 40 个汉字。"
-        "quote 必须是转写文本中连续出现的原文片段（15-60 字，保留原文用字，用于定位高亮），"
-        "转写文本中找不到对应原句时返回 null。"
-        "deadline 和 details 未提及时必须为 null。没有作业或任务时 tasks 返回空数组。"
-    )
-    user_content = (
-        f"课堂主题：{title}\n\n课堂总结：\n{summary_text or '（无）'}\n\n课堂语音转写文本：\n{transcript_text}"
-    )
-    raw = await _chat_completion(
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},
-        ]
-    )
-    return _parse_recording_homework(raw)
-
-
-def _parse_recording_homework(raw: str) -> list[HomeworkTaskData]:
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start < 0 or end < start:
-        raise ValueError("大模型未返回有效的作业重点 JSON")
-    data = json.loads(raw[start : end + 1])
-    raw_tasks = data.get("tasks", [])
-    if not isinstance(raw_tasks, list):
-        raise ValueError("大模型返回的 tasks 格式无效")
-
-    tasks: list[HomeworkTaskData] = []
-    for item in raw_tasks:
-        if not isinstance(item, dict):
-            continue
-        content = item.get("content")
-        if not isinstance(content, str) or not content.strip():
-            continue
-        quote = item.get("quote")
-        deadline = item.get("deadline")
-        details = item.get("details")
-        tasks.append(
-            HomeworkTaskData(
-                content=content.strip(),
-                source_indexes=[],
-                deadline=deadline.strip() if isinstance(deadline, str) and deadline.strip() else None,
-                details=details.strip() if isinstance(details, str) and details.strip() else None,
-                quote=quote.strip()[:120] if isinstance(quote, str) and quote.strip() else None,
-            )
-        )
-    return tasks
 
 
 def _parse_homework_result(

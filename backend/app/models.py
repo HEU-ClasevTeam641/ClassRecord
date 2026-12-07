@@ -130,8 +130,6 @@ class HomeworkTask(Base):
     content: Mapped[str] = mapped_column(Text)
     deadline: Mapped[str | None] = mapped_column(String(255), nullable=True)
     details: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # 单节课作业重点提取时记录的转写原文片段，用于在转写原文中定位高亮
-    quote: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_recording_ids_json: Mapped[str] = mapped_column(Text, default="[]")
     completed: Mapped[bool] = mapped_column(default=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
