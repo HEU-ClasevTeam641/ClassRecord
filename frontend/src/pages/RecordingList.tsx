@@ -36,10 +36,6 @@ export default function RecordingList({ recordings, selectedId, onSelect, onDele
   const [loadingRelatedIds, setLoadingRelatedIds] = useState<number[]>([])
   const [relatedErrors, setRelatedErrors] = useState<Record<number, string>>({})
 
-  if (recordings.length === 0) {
-    return <p className="hint">还没有课堂记录，上传一段录音开始吧</p>
-  }
-
   const kw = keyword.trim().toLowerCase()
   const keywordMatch = (r: RecordingListItem) =>
     !kw || r.title.toLowerCase().includes(kw) || r.course.toLowerCase().includes(kw)
@@ -261,6 +257,10 @@ export default function RecordingList({ recordings, selectedId, onSelect, onDele
         )}
       </li>
     )
+  }
+
+  if (recordings.length === 0) {
+    return <p className="hint">还没有课堂记录，上传一段录音开始吧</p>
   }
 
   return (
