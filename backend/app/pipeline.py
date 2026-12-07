@@ -53,10 +53,7 @@ async def process_recording(
 
         try:
             _update_status(db, recording, RecordingStatus.TRANSCRIBING)
-            # 上传的是完整文件，用 GPU 转写加速（实时录制的窗口转写保持 CPU）
-            transcript = await asyncio.to_thread(
-                transcribe_audio, file_path, preset, language, "cuda"
-            )
+            transcript = await asyncio.to_thread(transcribe_audio, file_path, preset, language)
             _update_status(db, recording, RecordingStatus.TRANSCRIBED, transcript_text=transcript)
 
             # 关闭了自动总结：停在「已转写」，可在详情页手动生成

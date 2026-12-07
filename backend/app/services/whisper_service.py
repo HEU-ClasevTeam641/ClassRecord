@@ -24,35 +24,24 @@ SENSEVOICE_LANGUAGES = {"zh", "yue"}
 
 
 def get_model() -> WhisperModel:
-    """惰性加载模型，进程内只加载一次，避免重复占用内存/显存。"""
+    """惰性加载 Whisper Small INT8，进程内只加载一次。"""
     global _model
     if _model is None:
         with _model_lock:
             if _model is None:
-                logger.info(
-                    "加载 Whisper 模型 %s (device=%s, compute_type=%s)",
-                    settings.whisper_model_size,
-                    settings.whisper_device,
-                    settings.whisper_compute_type,
-                )
-                _model = WhisperModel(
-                    settings.whisper_model_size,
-                    device=settings.whisper_device,
-                    compute_type=settings.whisper_compute_type,
-                )
+                logger.info("加载 Whisper Small 模型（CPU INT8）")
+                _model = WhisperModel("small", device="cpu", compute_type="int8")
     return _model
 
 
-def transcribe_audio(file_path: str, preset: str = "default", language: str = "zh", device: str = "cpu") -> str:
+def transcribe_audio(file_path: str, preset: str = "default", language: str = "zh") -> str:
     """按语言路由转写：中文/粤语 → SenseVoice，其他语言 → Whisper。返回完整文本。
 
-    device 仅对 SenseVoice 路径生效（上传转写传 "cuda" 走 GPU，实时录制默认 CPU）；
-    Whisper 路径始终由 CTranslate2 管理（走 GPU）。
     热词仅 Whisper 路径生效（hotwords + initial_prompt）；SenseVoice 是
     encoder-decoder 模型，sherpa-onnx 不支持给它传热词（会直接 abort 进程）。
     """
     if language in SENSEVOICE_LANGUAGES:
-        return transcribe_with_sensevoice(file_path, device=device)
+        return transcribe_with_sensevoice(file_path)
     model = get_model()
     kwargs: dict = {
         "language": language,

@@ -31,9 +31,6 @@ class Settings(BaseSettings):
     apk_dir: str = "./data/apk"
 
     # Whisper
-    whisper_model_size: str = "large-v3"
-    whisper_device: str = "cpu"
-    whisper_compute_type: str = "int8"
     # 领域热词提示（课程专有名词、人名、术语等，逗号或顿号分隔），
     # 通过 initial_prompt 偏置识别结果，对专有名词准确率提升明显。
     # 设置后全局生效，优先级高于下方按课程预设的热词
@@ -84,7 +81,7 @@ class Settings(BaseSettings):
     live_segment_max_seconds: float = 300.0  # 分段小结：距上次小结超过该时长即触发（取先到者）
 
     # SenseVoice（中文/粤语识别专用模型，准确率与速度均优于 Whisper）
-    # 首次使用时自动从 HF 镜像下载（约 235MB）到该目录
+    # 首次使用时自动从 GitHub Release 下载模型到该目录
     sensevoice_model_dir: str = "./data/models/sensevoice"
     sensevoice_num_threads: int = 2
     sensevoice_use_itn: bool = True

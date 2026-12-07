@@ -13,11 +13,4 @@ services:
     volumes:
       - ./backend/data:/app/data
       - ~/.cache/huggingface:/root/.cache/huggingface
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
     restart: unless-stopped

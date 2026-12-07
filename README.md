@@ -15,27 +15,22 @@
 - `frontend/`：React + Vite Web 前端及 Capacitor 移动端工程
 - `backend/data/`：本地数据库、录音、APK 和模型文件，不纳入 Git
 
-## Web 部署（Docker）
+## Web 部署（华为云 ECS / Docker）
 
 ### 环境要求
 
-- Docker Compose
-- NVIDIA Container Toolkit（使用 GPU 推理时）
+- Linux CPU 服务器、Docker Engine 和 Docker Compose v2
 - Node.js 20+ 和 npm
 
-前端需先构建产物（输出到 `backend/static`，由 FastAPI 同源托管）：
+上传和实时录制均使用 CPU 推理：中文、粤语使用 SenseVoice INT8，英语、日语、韩语使用 Whisper Small INT8。旧的 `WHISPER_MODEL_SIZE`、`WHISPER_DEVICE` 和 `WHISPER_COMPUTE_TYPE` 配置不再生效，可从已有环境文件中删除。
+
+在仓库根目录构建前端（输出到 `backend/static`，由 FastAPI 同源托管）：
 
 ```bash
-cd frontend && npm install && npm run build
+(cd frontend && npm ci && npm run build)
 ```
 
-然后构建并启动容器（监听 8002 端口，需要宿主机已配置 nvidia-container-runtime）：
-
-```bash
-docker compose up -d --build
-```
-
-配置通过 `backend/.env` 注入容器（参考 `.env.example`）。数据库与录音文件挂载在 `backend/data/`。
+首次部署复制 `.env.example` 为 `backend/.env`，已有环境文件不要覆盖。数据库、录音和 SenseVoice 模型挂载在 `backend/data/`；Whisper 模型缓存挂载在 `~/.cache/huggingface/`。
 
 首次部署前至少需要配置：
 
@@ -43,6 +38,15 @@ docker compose up -d --build
 - `PUBLIC_BASE_URL`：对外访问的 HTTPS 地址
 - `ZITADEL_ISSUER`、`ZITADEL_CLIENT_ID`：OIDC 登录配置
 - `LLM_API_KEY`：大模型服务密钥（如启用 AI 总结）
+
+从仓库根目录构建并启动：
+
+```bash
+docker compose up -d --build
+curl -f http://127.0.0.1:8002/
+```
+
+容器使用宿主机网络并监听 8002。对公网部署时，通过 HTTPS 反向代理访问，安全组不必对公网开放 8002。模型首次使用时分别从 GitHub Release 和 Hugging Face 镜像下载；请确认服务器能访问下载源，并分别用中/粤语与英/日/韩语短音频验证转写。
 
 不要将 `backend/.env`、录音、数据库或模型缓存提交到 Git。生产环境应使用 HTTPS，并保持 `COOKIE_SECURE=true`、`DISABLE_AUTH=false`。
 
