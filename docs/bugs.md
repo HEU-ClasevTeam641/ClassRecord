@@ -3,6 +3,10 @@
 > 状态说明：未修复 / 已修复
 > 后续修复按编号引用，修复后更新状态并注明提交
 
+## BUG-025 修复中
+- 位置：backend/app/routers/recordings.py、frontend/src/api.ts
+- 描述：前端已实现待办作业记录的待办列表展示与勾选（REQ-003），api.ts 调用 `GET/PATCH /api/recordings/{id}/homework-tasks`，schemas.py 也已定义 HomeworkTaskOut，但后端从未实现这两个路由，请求被 `/{recording_id}` 动态路由接管返回 405/422，待办列表无法加载和勾选。随 REQ-014 一并补齐。
+
 ## BUG-024 已修复（ddf7e01，待华为云验收）
 - 描述：Docker Compose 强制申请 NVIDIA 设备，普通 CPU 服务器无法启动容器。
 - 修复：对应 REQ-012。移除 GPU 设备预留和 CUDA 运行库，上传及实时录制共用 CPU 转写服务。
