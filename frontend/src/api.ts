@@ -7,12 +7,6 @@ export type RecordingStatus =
   | 'failed'
   | 'recording'
 
-export interface CurrentUser {
-  id: number
-  email: string | null
-  name: string | null
-}
-
 export interface Recording {
   id: number
   title: string
@@ -102,14 +96,8 @@ export const LANGUAGES: { key: string; label: string }[] = [
 ]
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(path, {
-    credentials: 'include',
-    ...init,
-  })
+  const resp = await fetch(path, init)
   if (!resp.ok) {
-    if (resp.status === 401) {
-      throw new UnauthorizedError()
-    }
     // FastAPI 错误响应为 {"detail": "..."}，尽量提取可读信息
     let message = `请求失败：${resp.status}`
     try {
@@ -123,15 +111,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return resp.json() as Promise<T>
 }
 
-export class UnauthorizedError extends Error {
-  constructor() {
-    super('未登录')
-  }
-}
-
 export const api = {
-  me: () => request<CurrentUser>('/auth/me'),
-  logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
   listRecordings: () => request<RecordingListItem[]>('/api/recordings/compact'),
   getRecording: (id: number) => request<Recording>(`/api/recordings/${id}`),
   deleteRecording: (id: number) =>

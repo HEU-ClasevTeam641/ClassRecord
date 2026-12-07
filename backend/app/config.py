@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,21 +9,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # 应用
-    app_secret_key: str = "change-me-in-production"
-    public_base_url: str = "http://localhost:8000"
-    frontend_after_login_path: str = "/"
-    cors_origins: str = ""  # 逗号分隔，开发环境下用于允许前端开发服务器跨域携带 cookie
-    disable_auth: bool = False  # 仅本地测试使用：跳过登录鉴权，生产环境必须保持 False
-
-    # Session / Cookie
-    session_cookie_name: str = "classrecord_session"
-    session_max_age: int = 60 * 60 * 24 * 7  # 7 天
-    cookie_secure: bool = True  # 生产环境（HTTPS 反向代理）必须为 True
-
-    # Zitadel OIDC
-    zitadel_issuer: str = ""
-    zitadel_client_id: str = ""
-    zitadel_client_secret: str = ""
+    cors_origins: str = ""  # 逗号分隔的前端开发服务器地址
+    local_user_id: PositiveInt | None = None
 
     # 存储
     database_url: str = "sqlite:///./data/classrecord.db"
@@ -108,14 +96,6 @@ class Settings(BaseSettings):
         "片段可能不完整或突兀，只总结能理解的部分，不要编造。"
         "语音识别可能存在同音字错误和重复片段，请先修正再总结。使用中文，不要额外说明。"
     )
-
-    @property
-    def oidc_redirect_uri(self) -> str:
-        return f"{self.public_base_url.rstrip('/')}/auth/callback"
-
-    @property
-    def frontend_after_login_url(self) -> str:
-        return f"{self.public_base_url.rstrip('/')}{self.frontend_after_login_path}"
 
     @property
     def cors_origin_list(self) -> list[str]:

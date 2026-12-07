@@ -20,14 +20,6 @@ class ApiModel(BaseModel):
         return value.isoformat().replace("+00:00", "Z")
 
 
-class UserOut(ApiModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    email: str | None
-    name: str | None
-
-
 class RecordingOut(ApiModel):
     model_config = ConfigDict(from_attributes=True)
 

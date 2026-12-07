@@ -20,7 +20,7 @@ from fastapi import (
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, get_current_user_ws
+from app.auth import get_current_user, get_local_user
 from app.config import get_settings
 from app.database import SessionLocal, get_db
 from app.live_pipeline import LiveSession, finalize_live_recording, generate_segment_summary
@@ -486,9 +486,9 @@ async def stream_recording(websocket: WebSocket, recording_id: int):
 
     db = SessionLocal()
     try:
-        user = get_current_user_ws(websocket, db)
+        user = get_local_user(db)
         if user is None:
-            await websocket.close(code=4401, reason="未登录")
+            await websocket.close(code=1011, reason="LOCAL_USER_ID 对应的用户不存在")
             return
 
         recording = db.get(Recording, recording_id)

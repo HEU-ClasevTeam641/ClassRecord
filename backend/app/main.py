@@ -7,14 +7,12 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import FileResponse
 
 from app.config import get_settings
 from app.database import Base, SessionLocal, engine
 from app.live_state import recover_stale_recordings
 from app.routers import app_update as app_update_router
-from app.routers import auth as auth_router
 from app.routers import recordings as recordings_router
 from app.routers import share as share_router
 
@@ -317,16 +315,6 @@ async def _stale_recording_sweeper() -> None:
 
 app = FastAPI(title="ClassRecord", lifespan=lifespan)
 
-# 反向代理部署在 HTTPS 之后，cookie 需要 secure=True 且 samesite=lax 以支持 OIDC 回跳。
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=settings.app_secret_key,
-    session_cookie=settings.session_cookie_name,
-    max_age=settings.session_max_age,
-    same_site="none",  # Android App WebView 跨站 OIDC 回跳需携带 session cookie，Lax 会被 WebView 丢弃
-    https_only=settings.cookie_secure,
-)
-
 if settings.cors_origin_list:
     app.add_middleware(
         CORSMiddleware,
@@ -336,7 +324,6 @@ if settings.cors_origin_list:
         allow_headers=["*"],
     )
 
-app.include_router(auth_router.router)
 app.include_router(recordings_router.router)
 app.include_router(share_router.router)
 app.include_router(app_update_router.router)
@@ -352,7 +339,7 @@ if frontend_dist.exists():
 
     @app.get("/{full_path:path}")
     async def spa_fallback(full_path: str):
-        # 前端 SPA 路由回退：非 /api、/auth 的路径统一返回 index.html，由前端路由处理。
+        # 前端 SPA 路由回退：未匹配的页面路径交给前端路由处理。
         # 防路径穿越：解析后的真实路径必须仍位于静态目录内（拒绝绝对路径与 .. 上跳）
         candidate = (frontend_dist / full_path).resolve()
         if candidate.is_file() and candidate.is_relative_to(frontend_dist.resolve()):

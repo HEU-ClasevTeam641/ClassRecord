@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import './App.css'
 import { api, type Recording, type RecordingListItem } from './api'
 import LiveRecorder from './pages/LiveRecorder'
-import LoginGate from './pages/LoginGate'
 import Recorder from './pages/Recorder'
 import RecordingDetail from './pages/RecordingDetail'
 import RecordingList from './pages/RecordingList'
@@ -21,7 +20,7 @@ const ACTIVE_STATUSES: Recording['status'][] = [
 
 type RecordMode = 'upload' | 'live'
 
-function Dashboard({ userName }: { userName: string | null }) {
+function Dashboard() {
   const [recordings, setRecordings] = useState<RecordingListItem[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null)
@@ -158,22 +157,12 @@ function Dashboard({ userName }: { userName: string | null }) {
         <h1>课堂记录助手</h1>
         <div>
           <ThemeSwitch mode={mode} onChange={setMode} />
-          <span className="hint">{userName}</span>
           <button
             className="btn small"
             title="检查应用更新"
             onClick={() => window.dispatchEvent(new Event('check-app-update'))}
           >
             ⤓
-          </button>
-          <button
-            className="btn small"
-            onClick={async () => {
-              await api.logout()
-              window.location.reload()
-            }}
-          >
-            退出登录
           </button>
         </div>
       </header>
@@ -242,7 +231,7 @@ export default function App() {
   return (
     <>
       <UpdateChecker />
-      <LoginGate>{(user) => <Dashboard userName={user.name ?? user.email} />}</LoginGate>
+      <Dashboard />
     </>
   )
 }

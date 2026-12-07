@@ -4,10 +4,9 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       network: host
-    image: classrecord-backend:1.2.0.0
-    # host 网络：Zitadel 在本机运行，bridge 网络经公网 IP 回环（hairpin）不通，
-    # host 模式下容器直接走宿主机网络栈，8002 端口直接监听在宿主机上
-    network_mode: host
+    image: classrecord-backend:single-user
+    ports:
+      - "${CLASSRECORD_BIND_ADDRESS:-127.0.0.1}:${CLASSRECORD_PORT:-8002}:8002"
     env_file:
       - ./backend/.env
     volumes:

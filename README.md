@@ -32,12 +32,7 @@
 
 首次部署复制 `.env.example` 为 `backend/.env`，已有环境文件不要覆盖。数据库、录音和 SenseVoice 模型挂载在 `backend/data/`；Whisper 模型缓存挂载在 `~/.cache/huggingface/`。
 
-首次部署前至少需要配置：
-
-- `APP_SECRET_KEY`：长度足够且随机的生产密钥，不能使用示例值
-- `PUBLIC_BASE_URL`：对外访问的 HTTPS 地址
-- `ZITADEL_ISSUER`、`ZITADEL_CLIENT_ID`：OIDC 登录配置
-- `LLM_API_KEY`：大模型服务密钥（如启用 AI 总结）
+应用采用单用户免登录模式，访问者共用一个账号及其录音。新部署会自动创建本地用户。迁移已有数据库时，备份数据后，在 `backend/.env` 中将 `LOCAL_USER_ID` 设为要继续使用的 `users.id`，即可读取该账号原有记录。其他账号的记录保留在数据库中。旧的登录环境变量可以从新版专用配置中删去。启用 AI 总结时配置 `LLM_API_KEY`。
 
 从仓库根目录构建并启动：
 
@@ -46,9 +41,9 @@ docker compose up -d --build
 curl -f http://127.0.0.1:8002/
 ```
 
-容器使用宿主机网络并监听 8002。对公网部署时，通过 HTTPS 反向代理访问，安全组不必对公网开放 8002。模型首次使用时分别从 GitHub Release 和 Hugging Face 镜像下载；请确认服务器能访问下载源，并分别用中/粤语与英/日/韩语短音频验证转写。
+Compose 默认将 8002 发布到宿主机的 `127.0.0.1`。通过 SSH 隧道、VPN 或受限的 HTTPS 反向代理访问，在安全组和反向代理中限制访问者。可从仓库根目录的 Compose `.env` 或 shell 设置 `CLASSRECORD_BIND_ADDRESS` 和 `CLASSRECORD_PORT`。模型首次使用时分别从 GitHub Release 和 Hugging Face 镜像下载，请确认服务器能访问下载源，并分别用中/粤语与英/日/韩语短音频验证转写。
 
-不要将 `backend/.env`、录音、数据库或模型缓存提交到 Git。生产环境应使用 HTTPS，并保持 `COOKIE_SECURE=true`、`DISABLE_AUTH=false`。
+不要将 `backend/.env`、录音、数据库或模型缓存提交到 Git。
 
 ## 本地开发
 
@@ -72,7 +67,7 @@ uvicorn app.main:app --reload --port 8000
 
 ## Android App（Capacitor）
 
-App 为远程壳形态：WebView 直接加载线上站点，登录/录音/推流全部复用 Web 链路，后端零改动。实时录制时启动 `microphone` 类型前台服务，锁屏/切后台可继续录制。
+App 为远程壳形态，WebView 直接加载所配置的站点并复用 Web 录音和推流链路。接入新部署时在 `frontend/capacitor.config.ts` 中配置设备能访问的 HTTPS 站点地址。实时录制时启动 `microphone` 类型前台服务，锁屏/切后台可继续录制。
 
 ### 环境要求
 

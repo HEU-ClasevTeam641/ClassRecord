@@ -40,7 +40,7 @@ class LiveRecoveryTests(unittest.TestCase):
         for module in (database, live_pipeline, routes):
             self.enterContext(patch.object(module, "SessionLocal", self.sessions))
         self.enterContext(patch.object(routes.settings, "storage_dir", self.temp.name))
-        self.enterContext(patch.object(routes, "get_current_user_ws", lambda ws, db: db.get(User, 1)))
+        self.enterContext(patch.object(routes, "get_local_user", lambda db: db.get(User, 1)))
         app = FastAPI()
         app.include_router(routes.router)
 
