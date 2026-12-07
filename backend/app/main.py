@@ -58,6 +58,8 @@ def _ensure_sqlite_columns() -> None:
             conn.execute(
                 text("ALTER TABLE recordings ADD COLUMN record_type VARCHAR(16) DEFAULT 'class'")
             )
+        if "course" not in columns:
+            conn.execute(text("ALTER TABLE recordings ADD COLUMN course VARCHAR(64) DEFAULT ''"))
 
     if "homework_extraction_jobs" not in inspector.get_table_names():
         return

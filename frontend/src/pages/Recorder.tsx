@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, LANGUAGES } from '../api'
 import { usePresets } from '../hooks/usePresets'
 import type { Preset } from '../api'
@@ -16,6 +16,15 @@ function formatSize(bytes: number) {
 /** 上传已有的音视频文件，创建新的课堂记录。 */
 export default function Recorder({ onUploaded }: Props) {
   const [title, setTitle] = useState('')
+  // 课程分组（REQ-016）：可留空，历史输入项作为联想
+  const [course, setCourse] = useState('')
+  const [courseOptions, setCourseOptions] = useState<string[]>([])
+  useEffect(() => {
+    api
+      .listCourses()
+      .then((items) => setCourseOptions(items.map((item) => item.course).filter((c) => c !== '')))
+      .catch(() => setCourseOptions([]))
+  }, [])
   const presets: Preset[] = usePresets()
   const [preset, setPreset] = useState('default')
   const [language, setLanguage] = useState('zh')
@@ -40,8 +49,9 @@ export default function Recorder({ onUploaded }: Props) {
     setError('')
     setUploading(true)
     try {
-      await api.uploadRecording(selectedFile, title.trim(), selectedFile.name, preset, language, autoSummary)
+      await api.uploadRecording(selectedFile, title.trim(), selectedFile.name, preset, language, autoSummary, course.trim().slice(0, 64))
       setTitle('')
+      setCourse('')
       setSelectedFile(null)
       onUploaded()
     } catch (err) {
@@ -60,6 +70,20 @@ export default function Recorder({ onUploaded }: Props) {
         value={title}
         onChange={(e) => setTitle(e.target.value)}
       />
+
+      <input
+        className="input"
+        placeholder="课程（可选，留空为未分组）"
+        value={course}
+        maxLength={64}
+        list="course-options"
+        onChange={(e) => setCourse(e.target.value)}
+      />
+      <datalist id="course-options">
+        {courseOptions.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
 
       <select
         className="input"

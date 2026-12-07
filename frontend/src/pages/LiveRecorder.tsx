@@ -87,6 +87,9 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
   // 手机原生离线语音识别模式：客户端用内置中英模型识别后仅推送文字，服务器不做转写
   const sttMode = isNativeSttSupported()
   const [title, setTitle] = useState('')
+  // 课程分组（REQ-016）：开录前可选填
+  const [course, setCourse] = useState('')
+  const [courseOptions, setCourseOptions] = useState<string[]>([])
   const presets: Preset[] = usePresets()
   const [preset, setPreset] = useState('default')
   const [language, setLanguage] = useState('zh')
@@ -137,6 +140,13 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
   const snippetRef = useRef('')
   const transcriptTextRef = useRef('')
   const transcriptEndRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    api
+      .listCourses()
+      .then((items) => setCourseOptions(items.map((item) => item.course).filter((c) => c !== '')))
+      .catch(() => setCourseOptions([]))
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -360,7 +370,7 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
         captureRef.current = capture
         void listMicrophones().then(setMicrophones).catch(() => undefined)
       }
-      const recording = existingRecord ?? await api.createLiveRecording(title.trim(), language, autoSummary)
+      const recording = existingRecord ?? await api.createLiveRecording(title.trim(), language, autoSummary, course.trim().slice(0, 64))
       if (!mountedRef.current) return
       if (existing) {
         setTranscript(recording.transcript_text ?? '')
@@ -726,6 +736,21 @@ export default function LiveRecorder({ onStarted, onFinished }: Props) {
         onChange={(e) => setTitle(e.target.value)}
         disabled={isLive || connecting}
       />
+
+      <input
+        className="input"
+        placeholder="课程（可选，留空为未分组）"
+        value={course}
+        maxLength={64}
+        list="live-course-options"
+        onChange={(e) => setCourse(e.target.value)}
+        disabled={isLive || connecting}
+      />
+      <datalist id="live-course-options">
+        {courseOptions.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
 
       <select
         className="input"

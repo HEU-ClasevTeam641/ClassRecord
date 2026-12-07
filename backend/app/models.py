@@ -35,6 +35,8 @@ class Recording(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     title: Mapped[str] = mapped_column(String(255))
+    # 课程分组标签：自由文本，空串表示未分组（见 REQ-016 / issue #12）
+    course: Mapped[str] = mapped_column(String(64), default="", index=True)
     filename: Mapped[str] = mapped_column(String(255))
     status: Mapped[RecordingStatus] = mapped_column(
         Enum(RecordingStatus), default=RecordingStatus.UPLOADED

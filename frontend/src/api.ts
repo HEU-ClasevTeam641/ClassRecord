@@ -10,6 +10,7 @@ export type RecordingStatus =
 export interface Recording {
   id: number
   title: string
+  course: string
   status: RecordingStatus
   transcript_text: string | null
   summary_text: string | null
@@ -28,6 +29,7 @@ export interface Recording {
 export interface RecordingListItem {
   id: number
   title: string
+  course: string
   status: RecordingStatus
   record_type: 'class' | 'homework'
   is_live: boolean
@@ -36,6 +38,13 @@ export interface RecordingListItem {
   has_summary: boolean
   created_at: string
   updated_at: string
+}
+
+export interface CourseSummary {
+  course: string
+  recording_count: number
+  homework_open: number
+  last_recorded_at: string | null
 }
 
 export interface SharedRecording {
@@ -146,15 +155,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  listRecordings: () => request<RecordingListItem[]>('/api/recordings/compact'),
+  listRecordings: (course?: string) =>
+    request<RecordingListItem[]>(
+      `/api/recordings/compact${course !== undefined ? `?course=${encodeURIComponent(course)}` : ''}`,
+    ),
+  listCourses: () => request<CourseSummary[]>('/api/recordings/courses'),
   getRecording: (id: number) => request<Recording>(`/api/recordings/${id}`),
   deleteRecording: (id: number) =>
     request<{ ok: boolean }>(`/api/recordings/${id}`, { method: 'DELETE' }),
-  renameRecording: (id: number, title: string) =>
+  // title / course 二选一或同时更新（course 为空串表示移出课程分组）
+  updateRecording: (id: number, payload: { title?: string; course?: string }) =>
     request<Recording>(`/api/recordings/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title }),
+      body: JSON.stringify(payload),
     }),
   createShareLink: (id: number, hours: number) =>
     request<{ token: string; expires_at: string }>(`/api/recordings/${id}/share`, {
@@ -203,13 +217,14 @@ export const api = {
   // 为已有转写的记录手动生成（或重新生成）总结
   summarizeRecording: (id: number) =>
     request<Recording>(`/api/recordings/${id}/summarize`, { method: 'POST' }),
-  uploadRecording: (file: Blob, title: string, filename: string, preset: string, language: string, autoSummary: boolean) => {
+  uploadRecording: (file: Blob, title: string, filename: string, preset: string, language: string, autoSummary: boolean, course?: string) => {
     const form = new FormData()
     form.append('file', file, filename)
     form.append('title', title)
     form.append('preset', preset)
     form.append('language', language)
     form.append('auto_summary', String(autoSummary))
+    form.append('course', course ?? '')
     return request<Recording>('/api/recordings', { method: 'POST', body: form })
   },
   listSegments: (id: number) => request<SegmentSummary[]>(`/api/recordings/${id}/segments`),
@@ -223,11 +238,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ source_ids: sourceIds }),
     }),
-  extractHomework: (recordingIds: number[]) =>
+  // recordingIds 与 course 二选一：course 由后端自动选取该课程全部可提取记录
+  extractHomework: (recordingIds: number[], course?: string) =>
     request<HomeworkExtraction>('/api/recordings/homework', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recording_ids: recordingIds }),
+      body: JSON.stringify({ recording_ids: recordingIds, course: course ?? null }),
     }),
   getHomeworkJob: (jobId: string) => request<HomeworkExtraction>(`/api/recordings/homework/${jobId}`),
   listHomeworkTasks: (recordingId: number) =>
@@ -243,11 +259,12 @@ export const api = {
     request<HomeworkTask[]>(`/api/recordings/${recordingId}/homework-tasks/extract`, {
       method: 'POST',
     }),
-  createLiveRecording: (title: string, language: string, autoSummary: boolean) => {
+  createLiveRecording: (title: string, language: string, autoSummary: boolean, course?: string) => {
     const form = new FormData()
     form.append('title', title)
     form.append('language', language)
     form.append('auto_summary', String(autoSummary))
+    form.append('course', course ?? '')
     return request<Recording>('/api/recordings/live', { method: 'POST', body: form })
   },
   liveStreamUrl: (id: number, preset: string) => {
